@@ -42,13 +42,20 @@ function dense(x, w, b) {
   });
 }
 
-/** Chance of each digit 0 to 9, then of it not being one digit at all. */
-export function probabilities(image) {
+/** The final step, which can be adapted to one child's writing. */
+export const STANDARD = { w: tensors[6], b: tensors[7] };
+/** Changes when the digit network is retrained, so that anything learned on top of an old one is learned again. */
+export const MODEL = scales.join();
+
+/** What the network sees in an image: 96 numbers that the final step turns into chances. */
+function features(image) {
   const t = tensors;
-  const a = layer(image, 1, 28, t[0], t[1]);
-  const b = layer(a, 12, 12, t[2], t[3]);
-  const o = dense(dense(b, t[4], t[5]).map((v) => Math.max(0, v)), t[6], t[7]);
-  const top = Math.max(...o), e = Array.from(o, (v) => Math.exp(v - top)), sum = e.reduce((p, v) => p + v, 0);
+  return dense(layer(layer(image, 1, 28, t[0], t[1]), 12, 12, t[2], t[3]), t[4], t[5]).map((v) => Math.max(0, v));
+}
+
+/** Chance of each digit 0 to 9, then of it not being one digit at all. */
+export function chancesFrom(x, reader) {
+  const o = dense(x, reader.w, reader.b), top = Math.max(...o), e = Array.from(o, (v) => Math.exp(v - top)), sum = e.reduce((p, v) => p + v, 0);
   return e.map((v) => v / sum);
 }
 
@@ -150,10 +157,12 @@ export function rasterise(strokes, radius, degrees) {
   return m > 0 ? draw(fitted, radius, 13.5 - mx / m, 13.5 - my / m) : first;
 }
 
-/** Average chances over slightly different pen widths and tilts, so one odd view cannot decide. */
-export function digitChances(strokes) {
-  const views = [[1.1, 0], [1.5, 0], [1.2, 8], [1.2, -8]], sum = new Array(11).fill(0);
-  for (const [radius, degrees] of views) probabilities(rasterise(strokes, radius, degrees)).forEach((v, i) => { sum[i] += v / views.length; });
+/** Slightly different pen widths and tilts, so one odd view cannot decide. */
+export const digitViews = (strokes) => [[1.1, 0], [1.5, 0], [1.2, 8], [1.2, -8]].map(([radius, degrees]) => features(rasterise(strokes, radius, degrees)));
+
+export function digitChances(views, reader = STANDARD) {
+  const sum = new Array(11).fill(0);
+  for (const x of views) chancesFrom(x, reader).forEach((v, i) => { sum[i] += v / views.length; });
   return sum;
 }
 
@@ -163,31 +172,19 @@ function* cuts(n, from = 0, left = 4) {
   else if (left) for (let to = from + 1; to <= n; to++) for (const rest of cuts(n, to, left - 1)) yield [[from, to], ...rest];
 }
 
-/** Never told the expected answer, so it cannot be biased towards it. */
-export function readAnswer(all) {
-  // Ignore stray dots from the Pencil resting on the glass.
-  const strokes = all.filter((s) => { const b = bounds([s]); return Math.max(b.w, b.h) >= 6; });
-  if (!strokes.length) return { blank: true, value: null, sure: false };
+/** Ignores stray dots from the Pencil resting on the glass. */
+export const realStrokes = (all) => all.filter((s) => { const b = bounds([s]); return Math.max(b.w, b.h) >= 6; });
 
-  const seen = new Map();
-  const chances = (group) => {
-    const key = group.map((s) => strokes.indexOf(s)).sort((a, b) => a - b).join();
-    if (!seen.has(key)) seen.set(key, digitChances(group));
-    return seen.get(key);
-  };
+/** Sensible ways of sorting strokes into digits, left to right, each with a penalty for an unlikely layout. */
+export function layouts(strokes) {
   const ways = strokes.length <= 8 ? [...cuts(strokes.length)].map((c) => c.map(([a, b]) => strokes.slice(a, b))) : [];
   const joined = joinTouching(strokes);
   if (joined.length <= 4) ways.push(joined);
-
-  const readings = ways.map((way) => {
+  return ways.map((way) => {
     const groups = way.map((g) => ({ g, b: bounds(g) })).sort((p, q) => p.b.mx - q.b.mx);
     const tallest = Math.max(...groups.map((x) => x.b.h));
-    let score = 0, value = 0, weakest = 1;
+    let score = 0;
     groups.forEach(({ g, b }, i) => {
-      const c = chances(g), digit = c.indexOf(Math.max(...c.slice(0, NOT_A_DIGIT)));
-      value = value * 10 + digit;
-      weakest = Math.min(weakest, c[digit]);
-      score += Math.log(c[digit] + 1e-6);
       if (g.some((x, m) => g.some((y, n) => n > m && standApart(x, y, tallest)))) score -= 4;
       if (b.h < 0.55 * tallest) score -= 5 * (0.55 - b.h / tallest) + 1; // a small piece is probably part of its neighbour
       if (i) {
@@ -196,13 +193,37 @@ export function readAnswer(all) {
         if (apart < 0.75 && !(g.length === 1 && groups[i - 1].g.length === 1 && standApart(groups[i - 1].g[0], g[0], tallest))) score -= 6 * (0.75 - apart);
       }
     });
+    return { groups: groups.map((x) => x.g), score };
+  });
+}
+
+/** Never told the expected answer, so it cannot be biased towards it. `seen` can be kept to read the same strokes again quickly. */
+export function readAnswer(all, reader = STANDARD, seen = new Map()) {
+  const strokes = realStrokes(all);
+  if (!strokes.length) return { blank: true, value: null, sure: false };
+
+  const known = new Map();
+  const chances = (group) => {
+    const key = group.map((s) => strokes.indexOf(s)).sort((a, b) => a - b).join();
+    if (!seen.has(key)) seen.set(key, digitViews(group));
+    if (!known.has(key)) known.set(key, digitChances(seen.get(key), reader));
+    return known.get(key);
+  };
+  const readings = layouts(strokes).map(({ groups, score }) => {
+    let value = 0, weakest = 1;
+    for (const g of groups) {
+      const c = chances(g), digit = c.indexOf(Math.max(...c.slice(0, NOT_A_DIGIT)));
+      value = value * 10 + digit;
+      weakest = Math.min(weakest, c[digit]);
+      score += Math.log(c[digit] + 1e-6);
+    }
     if (groups.length > 1 && value < 10 ** (groups.length - 1)) score -= 2; // numbers do not start with 0
     return { value, score, weakest };
   }).sort((a, b) => b.score - a.score);
   if (!readings.length) return { blank: false, value: null, sure: false };
   const best = readings[0], rival = readings.find((r) => r.value !== best.value);
   const sure = best.weakest >= MINIMUM_CONFIDENCE && best.score > -1.6 && (!rival || best.score - rival.score >= MINIMUM_LEAD);
-  return { blank: false, value: best.value, sure, detail: { score: best.score, weakest: best.weakest, lead: rival ? best.score - rival.score : 99 } };
+  return { blank: false, value: best.value, sure };
 }
 
 // ---------- Results ----------

@@ -72,7 +72,7 @@ export function parseTestFile(text) {
   return tests;
 }
 
-function shuffled(list) {
+export function shuffled(list) {
   const a = [...list];
   for (let i = a.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));

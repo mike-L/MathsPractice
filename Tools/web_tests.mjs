@@ -1,9 +1,11 @@
 // Checks the web app's code. Usage: node Tools/web_tests.mjs
+// Learning check: node Tools/web_tests.mjs learning <seed>
 // Handwriting check: node Tools/web_tests.mjs writing <untidiness 0 to 1> <seed>
 import { readFileSync } from "node:fs";
 import { feedback, markOf, mostMissed, practiceTotals, progressOf, readAnswer, readingStats, targetMet, timeText } from "../docs/core.js";
+import { COPY_SETS, learn } from "../docs/learn.js";
 import { parseTestFile, questionsFor } from "../docs/tests.js";
-import { seeded, writeNumber } from "./handwriting.mjs";
+import { STYLES, seeded, writeNumber } from "./handwriting.mjs";
 let failed = 0;
 const check = (ok, name) => { console.log(ok ? "PASS" : "FAIL", name); if (!ok) failed++; };
 
@@ -17,6 +19,23 @@ if (process.argv[2] === "writing") {
     }
     check(right / 2000 >= least && misread / 2000 <= most, `untidiness ${mess}, digits ${name}: ${(right / 20).toFixed(1)}% right, ${((2000 - right - misread) / 20).toFixed(1)}% ask parent, ${(misread / 20).toFixed(2)}% misread`);
   }
+} else if (process.argv[2] === "learning") {
+  // Made-up children who each write every digit in one odd way of their own. Learning from the copied numbers should help.
+  const base = structuredClone(STYLES), random = seeded(Number(process.argv[3] ?? 1)), u = (a, b) => a + (b - a) * random(), sum = [0, 0, 0, 0];
+  for (let child = 0; child < 4; child++) {
+    for (let d = 0; d < 10; d++) {
+      const style = base[d][Math.floor(random() * base[d].length)], lean = u(-0.4, 0.4), ax = u(-11, 11), ay = u(-11, 11), p = u(0, 6), q = u(0, 6);
+      STYLES[d] = [style.map((s) => s.map(([x, y]) => [x + lean * (50 - y) + ax * Math.sin(y / 16 + p), y + ay * Math.sin(x / 11 + q)]))];
+    }
+    const write = (number) => ({ number, strokes: writeNumber(number, random, { mess: 0.4, gap: [-6, 16] }) });
+    const { reader } = await learn(COPY_SETS.flat().map(write));
+    for (let i = 0; i < 300; i++) {
+      const s = write(i % 10 ? 10 + Math.floor(random() * 90) : 100 + Math.floor(random() * 45)), seen = new Map();
+      [undefined, reader ?? undefined].forEach((version, k) => { const r = readAnswer(s.strokes, version, seen); if (r.sure) sum[2 * k + (r.value === s.number ? 0 : 1)]++; });
+    }
+  }
+  const [right, misread, right2, misread2] = sum.map((v) => v / 12);
+  check(right2 > right && misread2 <= misread, `standard ${right.toFixed(1)}% right, ${misread.toFixed(1)}% misread; adapted ${right2.toFixed(1)}% right, ${misread2.toFixed(1)}% misread`);
 } else {
   const builtIn = parseTestFile(readFileSync(new URL("../docs/tests.json", import.meta.url), "utf8")), find = (id) => builtIn.find((t) => t.id === id);
   check(builtIn.length === 13, "built-in tests load");

@@ -1,7 +1,7 @@
 // Keeps a copy of the app on the iPad so it opens with no internet.
 // Change VERSION whenever any file changes: iPads then offer "Update now", or switch when the app is closed and reopened.
-const VERSION = "maths-4";
-const FILES = ["./", "index.html", "style.css", "app.js", "core.js", "store.js", "tests.js", "tests.json", "weights.js", "manifest.webmanifest", "icon-180.png", "icon-512.png"];
+const VERSION = "maths-5";
+const FILES = ["./", "index.html", "style.css", "app.js", "core.js", "learn.js", "store.js", "tests.js", "tests.json", "weights.js", "manifest.webmanifest", "icon-180.png", "icon-512.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" })))));

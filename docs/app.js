@@ -1,10 +1,11 @@
-import { allCorrect, bounds, feedback, markOf, mostMissed, needsCheck, practiceTotals, progressOf, readAnswer, readingStats, scoreOf, targetMet, timeText, titleOf } from "./core.js";
+import { MODEL, allCorrect, bounds, feedback, markOf, mostMissed, needsCheck, practiceTotals, progressOf, readAnswer, readingStats, scoreOf, targetMet, timeText, titleOf } from "./core.js";
+import { COPY_SETS, MINIMUM_SAMPLES, learn } from "./learn.js";
 import * as store from "./store.js";
-import { ORDERS, parseTestFile, questionsFor } from "./tests.js";
+import { ORDERS, parseTestFile, questionsFor, shuffled } from "./tests.js";
 
 const app = document.getElementById("app");
 const COLUMNS = 3, rowsFor = (n) => Math.max(3, Math.ceil(n / COLUMNS));
-let results = [], builtIn = [], added = [], error = "", notice = "", offline = false, update = null, allowFinger = false, stop = () => {};
+let results = [], children = [], samples = [], builtIn = [], added = [], error = "", notice = "", offline = false, update = null, allowFinger = false, stop = () => {};
 
 /** Opened test files replace a built-in test with the same id. */
 const allTests = () => [...builtIn.filter((b) => !added.some((a) => a.id === b.id)), ...added];
@@ -36,6 +37,13 @@ const settings = {
   get order() { const { orders } = this.test; return orders.includes(localStorage.order) ? localStorage.order : orders[0]; },
   set order(v) { localStorage.order = v; },
 };
+/** Who is practising. Without any children set up, everything is kept together. */
+const current = () => children.find((c) => c.id === localStorage.child) ?? children[0] ?? null;
+const childOf = (r) => children.find((c) => c.id === r.childId) ?? null;
+const resultsFor = (child) => results.filter((r) => childOf(r) === child);
+const choose = (child) => { if (child) localStorage.child = child.id; };
+const readerFor = (child) => (child?.reader && child.learned.model === MODEL ? child.reader : undefined);
+const pause = () => new Promise((r) => setTimeout(r, 0));
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 async function saveResult(r) {
@@ -59,13 +67,13 @@ const section = (title, ...rows) => rows.length > 0 && h("section", {}, h("h2", 
 
 function home() {
   const installed = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
-  const totals = practiceTotals(results), { test, order } = settings, stats = readingStats(results);
+  const child = current(), mine = resultsFor(child), totals = practiceTotals(mine), { test, order } = settings, stats = readingStats(mine);
   const pick = h("select", { id: "test", onchange: () => { settings.test = allTests().find((t) => t.id === pick.value); home(); } },
     ...allTests().map((t) => h("option", { value: t.id, selected: t === test }, t.title)));
   const file = h("input", { type: "file", accept: ".json,application/json", multiple: true, hidden: true, onchange: () => openFiles([...file.files]) });
   const message = notice;
   notice = "";
-  const waiting = results.filter((r) => needsCheck(r) > 0);
+  const waiting = mine.filter((r) => needsCheck(r) > 0), unassigned = child ? resultsFor(null) : [];
 
   show(h("div", { class: "home" },
     h("h1", {}, "Maths Practice"),
@@ -73,6 +81,9 @@ function home() {
     message && h("p", { class: "note", role: "status" }, message),
     !installed && h("p", { class: "note" }, "On an iPad, tap Share, then Add to Home Screen, and always open it from that icon. It then works offline, and everything stays in one place."),
     h("div", { class: "panel" },
+      h("div", { class: "row" }, "Who is practising?", h("span", { class: "end segments" },
+        ...children.map((c) => h("button", { "aria-pressed": String(c === child), onclick: () => { choose(c); home(); } }, c.name)),
+        h("button", { onclick: () => childDialog() }, children.length ? "Add" : "Add a child"))),
       h("div", { class: "row" }, h("label", { for: "test" }, "Test"), h("span", { class: "end" }, pick)),
       test.orders.length > 1 && h("div", { class: "row" }, "Question order", h("span", { class: "end segments" }, ...test.orders.map((o) =>
         h("button", { "aria-pressed": String(o === order), onclick: () => { settings.order = o; home(); } }, ORDERS[o])))),
@@ -82,17 +93,20 @@ function home() {
     totals.attempts > 0 && h("p", { class: "totals" }, h("b", {}, plural(totals.attempts, "attempt")), ` on ${plural(totals.days, "day")}. `, h("b", {}, String(totals.thisWeek)), " in the last 7 days."),
 
     section("For a parent to check", ...waiting.slice(0, 5).map((r) => attemptRow(r, titleOf(r), home))),
-    section("Progress", ...progressOf(results).map((p) => h("button", { class: "row", onclick: () => progressPage(p.key) },
+    section("Progress", ...progressOf(mine).map((p) => h("button", { class: "row", onclick: () => progressPage(p.key) },
       p.title, h("span", { class: "muted" }, plural(p.attempts.length, "attempt")),
       h("span", { class: "end" }, p.targetFirstMet && h("span", { class: "star", "aria-label": "Target met" }, "★ "), p.best == null ? `Latest ${timeText(p.latest.seconds)}` : `Best ${timeText(p.best)}`, " ›")))),
-    section("Latest attempts", ...results.slice(0, 5).map((r) => attemptRow(r, titleOf(r), home))),
+    section("Latest attempts", ...mine.slice(0, 5).map((r) => attemptRow(r, titleOf(r), home))),
+
+    child && handwritingSection(child),
+    unassigned.length > 0 && section("Attempts without a child", h("div", { class: "row muted" }, "Open one, then choose whose it is."), ...unassigned.map((r) => attemptRow(r, titleOf(r), home))),
 
     section("Tests", h("div", { class: "row" }, h("span", {}, "Open a test file saved in iCloud Drive or on this iPad"), file, h("button", { class: "end", onclick: () => file.click() }, "Open test file")),
       ...added.map((t) => h("div", { class: "row" }, t.title, t.prompt && h("span", { class: "muted prompt" }, t.prompt), h("button", { class: "end", onclick: () => removeTest(t) }, "Remove")))),
     stats.written > 0 && section("Handwriting reading, from checked attempts",
       ...[["Answers checked", stats.written], ["Read correctly", stats.right], ["Asked a parent", stats.asked], ["Misread without asking", stats.misread]]
         .map(([name, n]) => h("div", { class: "row" }, name, h("b", { class: "end" }, String(n))))),
-    results.length > 0 && h("p", {}, h("button", { onclick: () => share([jsonFile("maths-results", results)]) }, "Share all results")),
+    mine.length > 0 && h("p", {}, h("button", { onclick: () => share([jsonFile(`maths-results${fileName(child)}`, mine)]) }, "Share all results")),
     h("p", { class: "muted", id: "offline" }, offlineText())));
 }
 
@@ -179,7 +193,7 @@ function timeChart(attempts) {
 }
 
 function progressPage(key) {
-  const p = progressOf(results).find((q) => q.key === key);
+  const p = progressOf(resultsFor(current())).find((q) => q.key === key);
   if (!p) return home();
   const back = () => progressPage(key), test = allTests().find((t) => t.id === p.latest.testId && t.orders.includes(p.latest.order)), missed = mostMissed(p.attempts);
   const tile = (name, value) => h("div", { class: "tile" }, h("span", { class: "muted" }, name), h("b", {}, value));
@@ -214,7 +228,19 @@ function drawInk(c, strokes, width, map) {
 }
 
 function runTest(test, order) {
-  const questions = questionsFor(test, order), ROWS = rowsFor(questions.length), longest = Math.max(...questions.map((q) => q.text.length));
+  const child = current();
+  writingPage(questionsFor(test, order), "Marking…", readerFor(child), async (started, seconds, answers) => {
+    const result = { id: crypto.randomUUID(), childId: child?.id ?? null, date: new Date(started).toISOString(), testId: test.id, title: test.title, order, targetSeconds: test.targetSeconds, seconds, checked: false, answers };
+    results.unshift(result);
+    await saveResult(result);
+    navigator.storage?.persist?.().catch(() => {});
+    resultsPage(result);
+  });
+}
+
+/** A page of questions with a box for each answer. Calls `finished` with what was written and how it was read. */
+function writingPage(questions, message, reader, finished) {
+  const ROWS = rowsFor(questions.length), longest = Math.max(...questions.map((q) => q.text.length));
   const pct = (v) => `${v * 100}%`;
   const cell = (i) => ({ x: Math.floor(i / ROWS) / COLUMNS, y: (i % ROWS) / ROWS, w: 1 / COLUMNS, h: 1 / ROWS });
   // Points are stored as fractions of the page, so writing stays in its box when the iPad is rotated.
@@ -314,7 +340,7 @@ function runTest(test, order) {
     clearInterval(clock);
     endStroke();
     redraw();
-    sheet.append(h("div", { class: "marking", role: "status" }, "Marking…"));
+    sheet.append(h("div", { class: "marking", role: "status" }, message));
     await new Promise((r) => setTimeout(r, 30)); // lets the message appear first
 
     const w = canvas.clientWidth, t = canvas.clientHeight, round = (v) => Math.round(v * 10) / 10;
@@ -322,17 +348,13 @@ function runTest(test, order) {
     for (const s of ink) boxes[boxOf(s)]?.push(s);
     const answers = questions.map((question, id) => {
       const strokes = boxes[id].map((s) => s.points.map(([x, y]) => [round(x * w), round(y * t)]));
-      const r = readAnswer(strokes);
+      const r = readAnswer(strokes, reader);
       return {
         id, question, appRead: r.value, appWasSure: r.sure, parentRead: null, strokes: r.blank ? [] : strokes,
         finishedAt: r.blank ? null : (Math.max(...boxes[id].map((s) => s.end)) - started) / 1000,
       };
     });
-    const result = { id: crypto.randomUUID(), date: new Date(started).toISOString(), testId: test.id, title: test.title, order, targetSeconds: test.targetSeconds, seconds, checked: false, answers };
-    results.unshift(result);
-    await saveResult(result);
-    navigator.storage?.persist?.().catch(() => {});
-    resultsPage(result);
+    await finished(started, seconds, answers);
   }
 }
 
@@ -375,9 +397,11 @@ function resultsPage(r, back = home) {
       targetMet(r) && h("span", { class: "star" }, "★ Target met"),
       h("span", { class: "end" }, h("button", { onclick: () => shareTest(r) }, "Share"),
         r.checked ? h("span", {}, "✓ Checked") : h("button", { disabled: waiting > 0, onclick: () => change(() => { r.checked = true; }) }, "All readings are right"),
-        test && h("button", { class: "main", onclick: () => faceDown(test, r.order) }, "Practise again"))),
-    h("p", { class: "feedback", role: "status" }, feedback(r, results)),
+        test && h("button", { class: "main", onclick: () => { choose(childOf(r)); faceDown(test, r.order); } }, "Practise again"))),
+    h("p", { class: "feedback", role: "status" }, feedback(r, resultsFor(childOf(r)))),
     h("p", { class: "muted" }, `${titleOf(r)}. `, waiting ? "Tap the orange answers to say what was written." : "Parent: compare each reading with the handwriting. Tap any that are wrong."),
+    children.length > 0 && h("p", {}, h("label", {}, "Whose attempt is this? ", h("select", { onchange: (e) => change(() => { r.childId = e.target.value || null; }) },
+      h("option", { value: "", selected: !childOf(r) }, "Not chosen"), ...children.map((c) => h("option", { value: c.id, selected: childOf(r) === c }, c.name))))),
     h("div", { class: "cards" }, ...cards)));
 }
 
@@ -399,7 +423,127 @@ function correct(r, a, change) {
   input.select();
 }
 
+// ---------- Children and their handwriting ----------
+
+function childDialog(child) {
+  const input = h("input", { maxlength: 20, autocomplete: "off", "aria-label": "Name or nickname", value: child?.name ?? "" });
+  const save = async () => {
+    const name = input.value.trim();
+    if (!name) { input.focus(); return; }
+    const saved = child ? { ...child, name } : { id: crypto.randomUUID(), name, goes: 0, reader: null, learned: null };
+    dialog.close();
+    try {
+      await store.save("children", saved);
+      children = [...children.filter((c) => c !== child), saved].sort((a, b) => a.name.localeCompare(b.name));
+      choose(saved);
+    } catch (e) { notice = `${name} could not be saved (${e?.message ?? e}).`; }
+    home();
+  };
+  const dialog = h("dialog", { onclose: () => dialog.remove() },
+    h("form", { onsubmit: (e) => { e.preventDefault(); save(); } },
+      h("b", {}, child ? "Change this child" : "Add a child"),
+      h("div", {}, "A nickname is fine. It stays on this iPad, but it is included in the name of files you share."),
+      input,
+      h("div", { class: "actions" }, child && h("button", { type: "button", onclick: () => { dialog.close(); removeChild(child); } }, "Remove"),
+        h("button", { type: "button", onclick: () => dialog.close() }, "Cancel"), h("button", { class: "main" }, "Save"))));
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+async function removeChild(child) {
+  if (!confirm(`Remove ${child.name} and their copied numbers from this iPad? Their attempts are kept, without a name.`)) return;
+  try {
+    for (const s of samples.filter((s) => s.childId === child.id)) await store.remove("samples", s.id);
+    await store.remove("children", child.id);
+    samples = samples.filter((s) => s.childId !== child.id);
+    children = children.filter((c) => c !== child);
+  } catch (e) { notice = `${child.name} could not be removed (${e?.message ?? e}).`; }
+  home();
+}
+
+function handwritingSection(child) {
+  const copied = samples.filter((s) => s.childId === child.id), goal = COPY_SETS.flat().length, l = child.learned;
+  const used = readerFor(child);
+  const state = !l ? `Copying about ${goal} numbers, over a few days, helps the app read ${child.name}'s writing.`
+    : used ? `Using a reading adapted to ${child.name}. On numbers it had not seen, it read ${l.personal.right} of ${l.samples}; the standard one read ${l.standard.right}.`
+      : `Using the standard reading, which read ${l.standard.right} of ${l.samples} numbers. Adapting it did not help${l.samples < goal ? " yet" : ""}.`;
+  return section(`${child.name}'s handwriting`,
+    h("div", { class: "row" }, h("span", {}, h("b", {}, plural(copied.length, "number")), ` copied. Aim for about ${goal}.`), h("button", { class: "end", onclick: () => copyStart(child) }, "Copy these numbers")),
+    h("div", { class: "row muted" }, state),
+    h("div", { class: "row" }, h("button", { onclick: () => childDialog(child) }, "Change name or remove"),
+      copied.length > 0 && h("button", { class: "end", onclick: () => share([jsonFile(`maths-writing${fileName(child)}`, copied)]) }, "Share copied numbers")));
+}
+
+function copyStart(child) {
+  show(h("div", { class: "facedown" },
+    h("button", { class: "page", onclick: () => copyNumbers(child) }, h("strong", {}, "Copy these numbers"), "Write each number the way you would in a test. Nothing is marked.", h("br"), h("br"), "Tap to flip the page"),
+    h("button", { onclick: home }, "Back")));
+}
+
+function copyNumbers(child) {
+  const numbers = shuffled(COPY_SETS[child.goes % COPY_SETS.length]);
+  writingPage(numbers.map((n) => ({ text: String(n), answer: n })), "Saving…", readerFor(child), async (started, seconds, answers) => {
+    // A number read confidently as something else may be a slip, so a parent has to say it is right before it is learned.
+    const made = answers.filter((a) => a.strokes.length).map((a) => ({
+      id: crypto.randomUUID(), childId: child.id, date: new Date(started).toISOString(), number: a.question.answer, strokes: a.strokes, use: !a.appWasSure || a.appRead === a.question.answer,
+    }));
+    if (!made.length) return home();
+    try {
+      await store.save("samples", ...made);
+      samples.push(...made);
+      child.goes++;
+      await store.save("children", child);
+      error = "";
+    } catch (e) { error = `These numbers could not be saved on the iPad (${e?.message ?? e}).`; }
+    copyCheck(child, made);
+  });
+}
+
+function copyCheck(child, made) {
+  const cards = made.map((s) => {
+    const picture = h("canvas", { width: 440, height: 168, "aria-hidden": "true" }), c = picture.getContext("2d");
+    c.scale(2, 2);
+    drawAnswer(c, s.strokes, 0, 0, 220, 84);
+    picture.style.objectFit = "contain";
+    return h("button", { class: "card", "aria-pressed": String(s.use), style: { "--mark": `var(--${s.use ? "correct" : "check"})` }, onclick: async () => {
+      s.use = !s.use;
+      try { await store.save("samples", s); } catch (e) { error = `That change could not be saved (${e?.message ?? e}).`; }
+      copyCheck(child, made);
+    } }, h("div", {}, h("b", {}, String(s.number)), h("span", { class: "symbol" }, s.use ? "✓" : "–")), picture, h("div", {}, s.use ? "Use" : "Leave out"));
+  });
+  const button = h("button", { class: "main", onclick: async () => {
+    button.disabled = true;
+    button.textContent = "Learning…";
+    await teach(child);
+    home();
+  } }, "Save");
+  show(h("div", { class: "results" },
+    h("header", {}, h("b", {}, "Thank you!"), h("span", { class: "end" }, button)),
+    h("p", { class: "feedback" }, "Parent: is each number written as shown?"),
+    h("p", { class: "muted" }, "Tap to leave out slips, such as a different number. Keep untidy ones: they are what the app needs to learn."),
+    h("div", { class: "cards" }, ...cards)));
+}
+
+/** Everything known to be written by a child: copied numbers, then answers from attempts a parent has checked. Newest first. */
+const known = (child) => [
+  ...samples.filter((s) => s.childId === child.id && s.use).sort((a, b) => b.date.localeCompare(a.date)),
+  ...resultsFor(child).filter((r) => r.checked).flatMap((r) => r.answers).filter((a) => a.strokes.length).map((a) => ({ number: a.parentRead ?? a.appRead, strokes: a.strokes })).filter((s) => s.number != null),
+];
+
+async function teach(child) {
+  const all = known(child);
+  if (all.length < MINIMUM_SAMPLES) return;
+  await new Promise((r) => setTimeout(r, 30)); // lets "Learning…" appear first
+  const { reader, ...learned } = await learn(all.slice(0, 150), pause);
+  if (!children.includes(child)) return;
+  child.reader = reader;
+  child.learned = { ...learned, model: MODEL, known: all.length };
+  try { await store.save("children", child); } catch (e) { error = `What was learned could not be saved (${e?.message ?? e}).`; }
+}
+
 // ---------- Saving copies ----------
+
+const fileName = (child) => (child ? `-${child.name.replace(/[^\p{L}\p{N}]+/gu, "-")}` : "");
 
 const stamp = (r) => {
   const d = new Date(r.date), p = (n) => String(n).padStart(2, "0");
@@ -477,8 +621,14 @@ if ("serviceWorker" in navigator) {
 builtIn = parseTestFile(await (await fetch("tests.json")).text());
 try {
   results = (await store.loadAll("results")).filter((r) => r.testId).sort((a, b) => b.date.localeCompare(a.date));
+  children = (await store.loadAll("children")).sort((a, b) => a.name.localeCompare(b.name));
+  samples = await store.loadAll("samples");
   added = (await store.loadAll("tests")).sort((a, b) => a.title.localeCompare(b.title));
 } catch (e) {
   error = `Saved attempts could not be opened (${e?.message ?? e}). New ones may not be saved.`;
 }
 home();
+// Learn again after the digit network changes, or once a parent has checked plenty more answers.
+for (const c of [...children]) {
+  if (c.learned?.model !== MODEL ? known(c).length >= MINIMUM_SAMPLES : known(c).length >= c.learned.known + 15) await teach(c);
+}

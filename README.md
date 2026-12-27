@@ -15,7 +15,10 @@ Always open it from the icon: Safari and the icon keep separate results.
 2. They write with the Pencil. The small x beside a box clears it. The attempt ends when they tap Done.
 3. "Practise again" starts another go straight away. Tap a test under Progress for its times, chart and most
    missed questions. Only attempts with everything right count towards the best time.
-4. If an answer could not be read, a parent taps it and enters what was written. To check the handwriting reading,
+4. Add each child under "Who is practising?" to keep their times and progress apart. Open an earlier attempt to choose
+   whose it is. "Copy these numbers" (four goes of 12, best spread over a few days) lets the app adapt its reading to that
+   child. The adapted reading is only used when it does better on numbers it had not seen.
+5. If an answer could not be read, a parent taps it and enters what was written. To check the handwriting reading,
    compare every "Read as" with the writing, fix any mistakes and tap "All readings are right".
 
 New tests come from files: see [TEST-FILES.md](TEST-FILES.md).
@@ -25,10 +28,11 @@ Results stay on that iPad and are not sent anywhere. Deleting the icon deletes t
 copies to iCloud (Share > Save to Files): one attempt as a picture and data, or all results as data.
 
 ## Changing the app
-Run the checks with `node Tools/web_tests.mjs`, and `node Tools/web_tests.mjs writing 0.5 1` for the handwriting reading. After changing any file in `docs`, change `VERSION` in
+Run the checks with `node Tools/web_tests.mjs`, and `node Tools/web_tests.mjs writing 0.5 1`
+and `node Tools/web_tests.mjs learning 1` for the handwriting reading. After changing any file in `docs`, change `VERSION` in
 `docs/sw.js`, or iPads will keep using their saved copy.
 
-## Other folders
-- `MathsTrial.swiftpm`: the earlier iPad app. Swift Playground on iPadOS 27 crashes when running it.
-- `Preview`: screenshots of that earlier app
-- `Tools`: digit-model training and automated checks
+## Tools
+- `web_tests.mjs`: the checks above
+- `handwriting.mjs`: makes up handwriting, for training and checks
+- `make_training.mjs` and `train.cpp`: retrain the digit reading and write `docs/weights.js`. The comments at the top of each say how to run it.
