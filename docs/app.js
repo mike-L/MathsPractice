@@ -99,14 +99,16 @@ function home() {
     section("Latest attempts", ...mine.slice(0, 5).map((r) => attemptRow(r, titleOf(r), home))),
 
     child && handwritingSection(child),
-    unassigned.length > 0 && section("Attempts without a child", h("div", { class: "row muted" }, "Open one, then choose whose it is."), ...unassigned.map((r) => attemptRow(r, titleOf(r), home))),
+    unassigned.length > 0 && section("Attempts without a child", h("div", { class: "row muted" }, "Open one, then choose whose it is."), ...unassigned.map((r) => attemptRow(r, titleOf(r), home)),
+      h("div", { class: "row" }, h("button", { class: "end", onclick: () => deleteDialog(null, unassigned) }, "Delete these attempts"))),
 
     section("Tests", h("div", { class: "row" }, h("span", {}, "Open a test file saved in iCloud Drive or on this iPad"), file, h("button", { class: "end", onclick: () => file.click() }, "Open test file")),
       ...added.map((t) => h("div", { class: "row" }, t.title, t.prompt && h("span", { class: "muted prompt" }, t.prompt), h("button", { class: "end", onclick: () => removeTest(t) }, "Remove")))),
     stats.written > 0 && section("Handwriting reading, from checked attempts",
       ...[["Answers checked", stats.written], ["Read correctly", stats.right], ["Asked a parent", stats.asked], ["Misread without asking", stats.misread]]
         .map(([name, n]) => h("div", { class: "row" }, name, h("b", { class: "end" }, String(n))))),
-    mine.length > 0 && h("p", {}, h("button", { onclick: () => share([jsonFile(`maths-results${fileName(child)}`, mine)]) }, "Share all results")),
+    mine.length > 0 && h("p", {}, h("button", { onclick: () => share([jsonFile(`maths-results${fileName(child)}`, mine)]) }, "Share all results"), " ",
+      h("button", { onclick: () => deleteDialog(child, mine) }, "Delete all attempts")),
     h("p", { class: "muted", id: "offline" }, offlineText())));
 }
 
@@ -421,6 +423,35 @@ function correct(r, a, change) {
   document.body.append(dialog);
   dialog.showModal();
   input.select();
+}
+
+/** Deletes one child's attempts, or those without a child. The words must be typed, so a child cannot do it by tapping. */
+function deleteDialog(child, attempts) {
+  const words = "delete all attempts", whose = child ? `${child.name}'s ` : children.length ? "the attempts without a child: " : "";
+  const typed = () => input.value.trim().replace(/\s+/g, " ").toLowerCase() === words;
+  const input = h("input", { autocomplete: "off", autocapitalize: "none", autocorrect: "off", spellcheck: "false", "aria-label": `Type ${words}`, oninput: () => { go.disabled = !typed(); } });
+  const go = h("button", { class: "danger", disabled: true }, "Delete");
+  const dialog = h("dialog", { onclose: () => dialog.remove() },
+    h("form", { onsubmit: async (e) => {
+      e.preventDefault();
+      if (!typed() || go.disabled) return;
+      go.disabled = true;
+      try {
+        await store.remove("results", ...attempts.map((r) => r.id));
+        results = results.filter((r) => !attempts.includes(r));
+        notice = `${plural(attempts.length, "attempt")} deleted.`;
+        if (child?.learned) { child.learned.known = Math.min(child.learned.known, known(child).length); await store.save("children", child); }
+      } catch (e) { error = `Something could not be deleted or saved (${e?.message ?? e}).`; }
+      dialog.close();
+      home();
+    } },
+      h("b", {}, "Delete all attempts?"),
+      h("p", {}, `This deletes ${whose}${plural(attempts.length, "attempt")}, with the handwriting and times, from this iPad. It cannot be undone.${child ? " Copied numbers are kept." : ""} To keep a copy, cancel and use Share first.`),
+      h("div", {}, "To go ahead, type ", h("b", {}, words)),
+      input,
+      h("div", { class: "actions" }, h("button", { type: "button", onclick: () => dialog.close() }, "Cancel"), go)));
+  document.body.append(dialog);
+  dialog.showModal();
 }
 
 // ---------- Children and their handwriting ----------

@@ -7,6 +7,7 @@ body { font: 17px/1.4 system-ui, sans-serif; color: #111; background: #f2f2f5; -
 button, select, input { font: inherit; }
 button { min-height: 44px; padding: 8px 18px; border: 0; border-radius: 10px; background: #e2e2e8; color: #111; cursor: pointer; }
 button.main { background: var(--blue); color: #fff; font-weight: 700; }
+button.danger { background: var(--wrong); color: #fff; font-weight: 700; }
 button:disabled { opacity: .4; }
 button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
 .muted { color: #5b5b63; }

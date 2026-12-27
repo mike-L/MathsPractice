@@ -33,4 +33,5 @@ async function change(name, edit) {
 
 /** Saves all the items or, if anything fails, none of them. */
 export const save = (name, ...items) => change(name, (s) => items.forEach((i) => s.put(i)));
-export const remove = (name, id) => change(name, (s) => s.delete(id));
+/** Removes all the ids or, if anything fails, none of them. */
+export const remove = (name, ...ids) => change(name, (s) => ids.forEach((id) => s.delete(id)));

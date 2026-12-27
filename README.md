@@ -26,6 +26,7 @@ New tests come from files: see [TEST-FILES.md](TEST-FILES.md).
 ## Results
 Results stay on that iPad and are not sent anywhere. Deleting the icon deletes them, so use Share to save
 copies to iCloud (Share > Save to Files): one attempt as a picture and data, or all results as data.
+"Delete all attempts" removes the chosen child's attempts for good, once those words are typed.
 
 ## Changing the app
 Run the checks with `node Tools/web_tests.mjs`, and `node Tools/web_tests.mjs writing 0.5 1`
