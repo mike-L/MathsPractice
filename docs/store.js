@@ -1,0 +1,32 @@
+// Saves attempts and opened test files in the browser's database on this iPad. Nothing is sent anywhere.
+const opened = new Promise((resolve, reject) => {
+  const r = indexedDB.open("maths-practice", 2);
+  r.onupgradeneeded = () => {
+    for (const name of ["results", "tests"]) if (!r.result.objectStoreNames.contains(name)) r.result.createObjectStore(name, { keyPath: "id" });
+  };
+  r.onsuccess = () => resolve(r.result);
+  r.onerror = () => reject(r.error);
+});
+
+export async function loadAll(name) {
+  const db = await opened;
+  return new Promise((resolve, reject) => {
+    const r = db.transaction(name).objectStore(name).getAll();
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+}
+
+async function change(name, edit) {
+  const db = await opened;
+  return new Promise((resolve, reject) => {
+    const t = db.transaction(name, "readwrite");
+    edit(t.objectStore(name));
+    t.oncomplete = () => resolve();
+    t.onerror = t.onabort = () => reject(t.error);
+  });
+}
+
+/** Saves all the items or, if anything fails, none of them. */
+export const save = (name, ...items) => change(name, (s) => items.forEach((i) => s.put(i)));
+export const remove = (name, id) => change(name, (s) => s.delete(id));

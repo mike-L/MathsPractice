@@ -1,0 +1,262 @@
+// Handwriting reading and results. No screen code, so it can be tested on its own.
+import { ORDERS } from "./tests.js";
+import { base64, scales } from "./weights.js";
+
+// ---------- Digit network: reads one 28×28 image ----------
+
+const SIZES = [300, 12, 7200, 24, 36864, 96, 960, 10];
+const tensors = (() => {
+  const raw = atob(base64);
+  let at = 0;
+  return SIZES.map((size, k) => {
+    const t = new Float32Array(size);
+    for (let i = 0; i < size; i++) t[i] = ((raw.charCodeAt(at++) << 24) >> 24) * scales[k];
+    return t;
+  });
+})();
+
+/** 5×5 convolution, ReLU, then 2×2 max pool. */
+function layer(x, channels, side, w, b) {
+  const m = side - 4, half = m / 2, out = new Float32Array(b.length * half * half), map = new Float32Array(m * m);
+  for (let o = 0; o < b.length; o++) {
+    map.fill(b[o]);
+    for (let c = 0; c < channels; c++) {
+      for (let k = 0; k < 25; k++) {
+        const v = w[(o * channels + c) * 25 + k], base = c * side * side + Math.floor(k / 5) * side + (k % 5);
+        for (let y = 0; y < m; y++) for (let z = 0; z < m; z++) map[y * m + z] += v * x[base + y * side + z];
+      }
+    }
+    for (let y = 0; y < half; y++) for (let z = 0; z < half; z++) {
+      const i = 2 * y * m + 2 * z;
+      out[(o * half + y) * half + z] = Math.max(0, map[i], map[i + 1], map[i + m], map[i + m + 1]);
+    }
+  }
+  return out;
+}
+
+function dense(x, w, b) {
+  return Float32Array.from(b, (bias, i) => {
+    let sum = bias;
+    for (let j = 0; j < x.length; j++) sum += w[i * x.length + j] * x[j];
+    return sum;
+  });
+}
+
+export function probabilities(image) {
+  const t = tensors;
+  const a = layer(image, 1, 28, t[0], t[1]);
+  const b = layer(a, 12, 12, t[2], t[3]);
+  const o = dense(dense(b, t[4], t[5]).map((v) => Math.max(0, v)), t[6], t[7]);
+  const top = Math.max(...o), e = Array.from(o, (v) => Math.exp(v - top)), sum = e.reduce((p, v) => p + v, 0);
+  return e.map((v) => v / sum);
+}
+
+// ---------- Reading an answer. A stroke is a list of [x, y] points ----------
+
+const MINIMUM_CONFIDENCE = 0.85;
+
+export function bounds(strokes) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const s of strokes) for (const [x, y] of s) {
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+  }
+  return { x0, y0, x1, y1, w: x1 - x0, h: y1 - y0, mx: (x0 + x1) / 2, my: (y0 + y1) / 2 };
+}
+
+/** Adds points so that neighbours are at most 2 apart. */
+function filled(stroke) {
+  const out = [stroke[0]];
+  for (let i = 1; i < stroke.length; i++) {
+    const [ax, ay] = stroke[i - 1], [bx, by] = stroke[i];
+    const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 2));
+    for (let k = 1; k <= n; k++) out.push([ax + ((bx - ax) * k) / n, ay + ((by - ay) * k) / n]);
+  }
+  return out;
+}
+
+function touching(a, b, reach) {
+  const p = bounds(a), q = bounds(b), r = reach + 0.5;
+  if (p.x0 - r >= q.x1 || q.x0 - r >= p.x1 || p.y0 - r >= q.y1 || q.y0 - r >= p.y1) return false;
+  const pts = b.flatMap(filled);
+  return a.flatMap(filled).some(([x, y]) => pts.some(([u, v]) => Math.hypot(x - u, y - v) <= reach));
+}
+
+export function splitDigits(strokes) {
+  // Ignore stray dots from the Pencil resting on the glass.
+  const groups = strokes.filter((s) => { const b = bounds([s]); return Math.max(b.w, b.h) >= 6; }).map((s) => [s]);
+  const tallest = Math.max(0, ...groups.map((g) => bounds(g).h));
+  const reach = Math.max(3, 0.06 * tallest);
+
+  // Strokes that sit above/below each other, or touch, belong to the same digit (4, 5, crossed 7).
+  const together = (a, b) => {
+    const p = bounds(a), q = bounds(b), pw = Math.max(p.w, 4), qw = Math.max(q.w, 4);
+    const shared = Math.min(p.mx + pw / 2, q.mx + qw / 2) - Math.max(p.mx - pw / 2, q.mx - qw / 2);
+    return shared > 0.35 * Math.min(pw, qw) || touching(a, b, reach);
+  };
+  const mergeOne = () => {
+    for (let i = 0; i < groups.length; i++) for (let j = i + 1; j < groups.length; j++) {
+      if (together(groups[i], groups[j])) { groups[i].push(...groups.splice(j, 1)[0]); return true; }
+    }
+    return false;
+  };
+  while (mergeOne());
+
+  // A lone flat bar is the top of a 5 or the cross of a 7: join it to its nearest digit.
+  const tall = Math.max(0, ...groups.map((g) => bounds(g).h));
+  while (groups.length > 1) {
+    const i = groups.findIndex((g) => { const b = bounds(g); return b.h < 0.25 * tall && b.w > b.h; });
+    if (i < 0) break;
+    const bar = groups.splice(i, 1)[0], b = bounds(bar);
+    const gap = (g) => { const q = bounds(g); return Math.max(q.x0 - b.x1, b.x0 - q.x1); };
+    groups.reduce((best, g) => (gap(g) < gap(best) ? g : best)).push(...bar);
+  }
+  return groups.sort((a, b) => bounds(a).mx - bounds(b).mx);
+}
+
+function draw(strokes, radius, dx, dy) {
+  const image = new Float32Array(784), reach = radius + 1;
+  for (const s of strokes) for (let i = 0; i < s.length; i++) {
+    const a = s[Math.max(0, i - 1)], b = s[i];
+    const ax = a[0] + dx, ay = a[1] + dy, bx = b[0] + dx, by = b[1] + dy, vx = bx - ax, vy = by - ay, len = vx * vx + vy * vy;
+    const x0 = Math.max(0, Math.trunc(Math.min(ax, bx) - reach)), x1 = Math.min(27, Math.trunc(Math.max(ax, bx) + reach));
+    const y0 = Math.max(0, Math.trunc(Math.min(ay, by) - reach)), y1 = Math.min(27, Math.trunc(Math.max(ay, by) + reach));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const px = x - ax, py = y - ay, t = len > 0 ? Math.min(1, Math.max(0, (px * vx + py * vy) / len)) : 0;
+      const v = Math.min(1, Math.max(0, radius + 0.5 - Math.hypot(px - t * vx, py - t * vy)));
+      if (v > image[y * 28 + x]) image[y * 28 + x] = v;
+    }
+  }
+  return image;
+}
+
+/** Longest side scaled to about 20 px, then centred by weight in a 28×28 image. */
+function rasterise(strokes, radius, degrees) {
+  const c = Math.cos((degrees * Math.PI) / 180), s = Math.sin((degrees * Math.PI) / 180);
+  const turned = strokes.map((k) => k.map(([x, y]) => [c * x - s * y, s * x + c * y]));
+  const b = bounds(turned), scale = (20 - 2 * radius) / Math.max(b.w, b.h, 1);
+  const fitted = turned.map((k) => k.map(([x, y]) => [(x - b.mx) * scale + 13.5, (y - b.my) * scale + 13.5]));
+  const first = draw(fitted, radius, 0, 0);
+  let m = 0, mx = 0, my = 0;
+  first.forEach((v, i) => { m += v; mx += v * (i % 28); my += v * Math.floor(i / 28); });
+  return m > 0 ? draw(fitted, radius, 13.5 - mx / m, 13.5 - my / m) : first;
+}
+
+function readDigit(strokes) {
+  const sum = new Array(10).fill(0), votes = new Set();
+  for (const [radius, degrees] of [[1.1, 0], [1.5, 0], [1.2, 8], [1.2, -8]]) {
+    const p = probabilities(rasterise(strokes, radius, degrees));
+    votes.add(p.indexOf(Math.max(...p)));
+    p.forEach((v, i) => { sum[i] += v / 4; });
+  }
+  const best = sum.indexOf(Math.max(...sum)), b = bounds(strokes);
+  const joined = b.w > b.h * 1.4; // probably two digits written as one
+  return { digit: best, sure: votes.size === 1 && sum[best] >= MINIMUM_CONFIDENCE && !joined };
+}
+
+/** Never told the expected answer, so it cannot be biased towards it. */
+export function readAnswer(strokes) {
+  const digits = splitDigits(strokes);
+  if (!digits.length) return { blank: true, value: null, sure: false };
+  if (digits.length > 4) return { blank: false, value: null, sure: false };
+  let value = 0, sure = true;
+  for (const d of digits) {
+    const r = readDigit(d);
+    value = value * 10 + r.digit;
+    sure = sure && r.sure;
+  }
+  // A digit much shorter than its neighbour is probably a piece of a badly split digit.
+  const heights = digits.map((d) => bounds(d).h);
+  if (Math.min(...heights) < 0.55 * Math.max(...heights)) sure = false;
+  if (digits.length > 1 && value < 10 ** (digits.length - 1)) sure = false;
+  return { blank: false, value, sure };
+}
+
+// ---------- Results ----------
+
+/** correct, wrong, blank, or check (a parent needs to look). */
+export function markOf(a) {
+  if (!a.strokes.length) return "blank";
+  if (a.parentRead != null) return a.parentRead === a.question.answer ? "correct" : "wrong";
+  if (!a.appWasSure || a.appRead == null) return "check";
+  return a.appRead === a.question.answer ? "correct" : "wrong";
+}
+
+export const scoreOf = (r) => r.answers.filter((a) => markOf(a) === "correct").length;
+export const needsCheck = (r) => r.answers.filter((a) => markOf(a) === "check").length;
+export const allCorrect = (r) => r.answers.length > 0 && scoreOf(r) === r.answers.length;
+export const targetMet = (r) => r.targetSeconds != null && allCorrect(r) && r.seconds <= r.targetSeconds;
+export const titleOf = (r) => `${r.title}, ${ORDERS[r.order].toLowerCase()}`;
+
+/** Rounded up to a tenth, so a time just over a target never shows as the target. */
+export function timeText(seconds) {
+  const tenths = Math.ceil(Math.round(seconds * 1000) / 100);
+  return `${Math.floor(tenths / 600)}:${String(Math.floor(tenths / 10) % 60).padStart(2, "0")}.${tenths % 10}`;
+}
+
+/** One entry per test and order, most recently practised first. Best time only counts attempts with everything right. */
+export function progressOf(results) {
+  const groups = new Map();
+  for (const r of [...results].sort((a, b) => b.date.localeCompare(a.date))) {
+    const key = `${r.testId}/${r.order}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(r);
+  }
+  return [...groups].map(([key, attempts]) => {
+    const right = attempts.filter(allCorrect).map((r) => r.seconds);
+    return {
+      key, title: titleOf(attempts[0]), attempts, latest: attempts[0],
+      best: right.length ? Math.min(...right) : null,
+      targetFirstMet: attempts.filter(targetMet).at(-1)?.date ?? null,
+    };
+  });
+}
+
+/** Questions answered wrongly or left blank most often. */
+export function mostMissed(attempts, limit = 5) {
+  const seen = new Map();
+  for (const a of attempts.flatMap((r) => r.answers)) {
+    const mark = markOf(a), q = seen.get(a.question.text) ?? { question: a.question, tries: 0, missed: 0 };
+    if (mark === "check") continue;
+    q.tries++;
+    if (mark !== "correct") q.missed++;
+    seen.set(a.question.text, q);
+  }
+  return [...seen.values()].filter((q) => q.missed).sort((a, b) => b.missed - a.missed || b.missed / b.tries - a.missed / a.tries).slice(0, limit);
+}
+
+/** How much practice has been done. Days follow the iPad's own clock. */
+export function practiceTotals(results, now = new Date()) {
+  const day = (d) => new Date(d).toDateString(), weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
+  return { attempts: results.length, days: new Set(results.map((r) => day(r.date))).size, thisWeek: results.filter((r) => new Date(r.date) >= weekStart).length };
+}
+
+/** One encouraging, truthful line comparing an attempt with the earlier ones at the same test and order. */
+export function feedback(r, results) {
+  const earlier = results.filter((p) => p.testId === r.testId && p.order === r.order && p.date < r.date).sort((a, b) => b.date.localeCompare(a.date));
+  const waiting = needsCheck(r), score = scoreOf(r), last = earlier[0];
+  if (waiting) return `${waiting} ${waiting === 1 ? "answer needs" : "answers need"} a parent to check.`;
+  if (!last) return "First attempt saved. Now there is a time to beat.";
+  const best = Math.min(...earlier.filter(allCorrect).map((p) => p.seconds)), faster = timeText(Math.abs(last.seconds - r.seconds));
+  if (allCorrect(r)) {
+    if (best === Infinity) return "Everything right for the first time!";
+    if (r.seconds < best) return `New best time! The old best was ${timeText(best)}.`;
+    return `Everything right again. The best time is still ${timeText(best)}.`;
+  }
+  const more = score - scoreOf(last);
+  if (more > 0) return `${more} more right than last time.`;
+  if (more === 0 && r.seconds < last.seconds) return `Same score as last time, and ${faster} faster.`;
+  return `Attempt ${earlier.length + 1} saved. Every go is good practice.`;
+}
+
+/** How well the handwriting reading did, over attempts a parent has checked. */
+export function readingStats(results) {
+  const s = { written: 0, right: 0, asked: 0, misread: 0 };
+  for (const a of results.filter((r) => r.checked).flatMap((r) => r.answers)) {
+    if (!a.strokes.length) continue;
+    s.written++;
+    if (!a.appWasSure) s.asked++;
+    else if (a.parentRead != null && a.parentRead !== a.appRead) s.misread++;
+    else s.right++;
+  }
+  return s;
+}

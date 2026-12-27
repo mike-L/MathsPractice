@@ -1,0 +1,69 @@
+// Checks the web app's marking code. Usage: node Tools/web_tests.mjs [file of handwriting read by the iPad version]
+import { readFileSync } from "node:fs";
+import { feedback, markOf, mostMissed, practiceTotals, progressOf, readAnswer, readingStats, splitDigits, targetMet, timeText } from "../docs/core.js";
+import { parseTestFile, questionsFor } from "../docs/tests.js";
+let failed = 0;
+const check = (ok, name) => { console.log(ok ? "PASS" : "FAIL", name); if (!ok) failed++; };
+
+if (process.argv[2]) {
+  const items = JSON.parse(readFileSync(process.argv[2]));
+  let same = 0, right = 0, misread = 0;
+  for (const i of items) {
+    const r = readAnswer(i.strokes), v = r.blank ? -2 : r.value ?? -1;
+    if (v === i.read && r.sure === i.sure) same++;
+    if (r.sure && v === i.answer) right++;
+    if (r.sure && v !== i.answer) misread++;
+  }
+  console.log(`${items.length} answers: ${same} same as iPad version, ${right} right, ${items.length - right - misread} ask parent, ${misread} misread`);
+  check(same / items.length > 0.998, "marks match the iPad version");
+  check(misread / items.length < 0.002, "under 0.2% misread");
+} else {
+  const builtIn = parseTestFile(readFileSync(new URL("../docs/tests.json", import.meta.url), "utf8")), find = (id) => builtIn.find((t) => t.id === id);
+  check(builtIn.length === 12, "built-in tests load");
+  const numbers = (q) => q.text.match(/\d+/g).map(Number), all = Array.from({ length: 12 }, (_, i) => i + 1).join();
+  let ok = true, ordered = true, plus = true;
+  for (let i = 0; i < 1000; i++) {
+    const q = questionsFor(find("times-table-7"), "random").map((x) => numbers(x)[1]), o = questionsFor(find("times-table-7"), "inOrder").map((x) => numbers(x)[1]), extra = o.slice(12);
+    ok &&= q.length === 15 && [...new Set(q)].sort((a, b) => a - b).join() === all && q.every((v, n) => v !== q[n - 1]);
+    ordered &&= o.slice(0, 12).join() === all && extra.length === 3 && extra[0] < extra[1] && extra[1] < extra[2];
+    const p = questionsFor(find("plus-to-20"), "random");
+    plus &&= p.length === 15 && new Set(p.map((x) => x.text)).size === 15 && p.every((x, n) => {
+      const [a, b] = numbers(x), low = Math.min(a, b), high = Math.max(a, b);
+      return a + b === x.answer && (n < 8 ? low >= 1 && low <= 9 && high >= 10 && high <= 20 : low >= 11 && high <= 19);
+    });
+  }
+  check(ok, "times tables, random"); check(ordered, "times tables, in order"); check(plus, "plus to 20 follows the worksheet");
+  const file = (test, extra = {}) => JSON.stringify({ format: "maths-practice-tests", version: 1, tests: [{ id: "a", title: "A", ...test }], ...extra });
+  const one = (s) => questionsFor(parseTestFile(file({ sections: [s] }))[0], "random");
+  check(one({ count: 20, op: "-", left: [1, 20], right: [1, 20] }).every((q) => q.answer >= 0), "subtraction never goes below zero");
+  check(one({ count: 12, op: "/", left: [1, 84], right: [7, 7] }).every((q) => numbers(q)[0] === q.answer * 7), "division always comes out whole");
+  check(one({ count: 24, op: "+", left: [1, 9], right: [1, 9], answers: [0, 10] }).every((q) => q.answer <= 10), "answer limits are kept");
+  check(one({ count: 2, items: [{ text: "half of 18 =", answer: 9 }, { text: "7² =", answer: 49 }] }).length === 2, "written-out questions work");
+  check(one({ count: 5, items: [{ text: "1 + 1 =", answer: 2 }] }).length === 5, "a single question can repeat");
+  const bad = ["hello", "null", "[]", '{"format":"other"}', file({}, { version: 2 }), file({}), file({ title: "" }), file({ id: "../x", sections: [{ count: 1, items: [{ text: "1", answer: 1 }] }] }),
+    ...[{ count: 0, op: "+", left: [1, 2], right: [1, 2] }, { count: 25, op: "+", left: [1, 9], right: [1, 9] }, { count: 1, op: "constructor", left: [1, 2], right: [1, 2] },
+      { count: 1, op: "+", left: [5, 1], right: [1, 2] }, { count: 1, op: "+", left: [0, 999], right: [0, 999] }, { count: 1, op: "-", left: [1, 2], right: [5, 9] },
+      { count: 1, op: "-", left: [1, 9], right: [1, 9], eitherWay: true }, { count: 1, items: [{ text: "x", answer: 1.5 }] }, { count: 1, items: [] }, null].map((x) => file({ sections: [x] }))];
+  const messages = bad.map((b) => { try { parseTestFile(b); return null; } catch (e) { return e.constructor === Error ? e.message : null; } });
+  check(messages.every(Boolean), "every faulty file is refused with a plain message"); if (!messages.every(Boolean)) console.log(messages);
+  check(readAnswer([]).blank && readAnswer([[[5, 5], [6, 6]]]).blank, "empty box and stray dot are blank");
+  check(!readAnswer([Array.from({ length: 60 }, (_, i) => [(i * 37) % 70, (i * 53) % 60])]).sure, "scribble goes to parent");
+  check(splitDigits([[[0, 1], [2, 46], [41, 47]], [[38, 0], [49, 95]]]).length === 1, "two-stroke 4 stays one digit");
+  const ink = [[[0, 0], [0, 20]]], q = { text: "7 × 6 =", answer: 42 };
+  const test = (seconds, { wrong = 0, unsure = 0, date = "2026-01-01T09:00:00Z", order = "random", targetSeconds = 60 } = {}) => ({ testId: "t", title: "T", order, targetSeconds, seconds, date, checked: true,
+    answers: Array.from({ length: 15 }, (_, i) => ({ question: q, appRead: i < wrong ? 41 : 42, appWasSure: i < 15 - unsure, parentRead: null, strokes: ink })) });
+  check(targetMet(test(60)) && !targetMet(test(60.01)) && !targetMet(test(30, { wrong: 1 })) && !targetMet(test(30, { targetSeconds: null })), "target needs everything right, in time, and to be set");
+  const u = test(50, { unsure: 1 }); const before = targetMet(u); u.answers[14].parentRead = 42;
+  check(!before && targetMet(u) && readingStats([u]).asked === 1, "target waits for the parent");
+  const w = test(50, { wrong: 1 }); w.answers[0].parentRead = 42;
+  check(markOf(w.answers[0]) === "correct" && readingStats([w]).misread === 1, "corrected misread is counted");
+  check([60, 60.01, 125.3, 1.1].map(timeText).join() === "1:00.0,1:00.1,2:05.3,0:01.1", "times shown correctly");
+  const day = (n) => `2026-01-0${n}T09:00:00Z`, a = test(90, { wrong: 3, date: day(1) }), b = test(80, { wrong: 1, date: day(2) }), c = test(75, { date: day(3) }), d = test(58, { date: day(4) }), e = test(70, { date: day(5) }), o = test(20, { order: "inOrder", date: day(6) });
+  const p = progressOf([c, a, o, e, b, d]);
+  check(p.length === 2 && p[0].best === 20 && p[1].best === 58 && p[1].latest === e && p[1].targetFirstMet === day(4) && p[1].attempts.length === 5, "progress is kept for each test and order");
+  const list = [a, b, c, d, e], says = (r) => feedback(r, list);
+  check(/First attempt/.test(says(a)) && /2 more right/.test(says(b)) && /first time/.test(says(c)) && /New best time! The old best was 1:15.0/.test(says(d)) && /still 0:58.0/.test(says(e)), "feedback after each attempt");
+  check(mostMissed(list)[0].missed === 4 && mostMissed(list)[0].tries === 75 && mostMissed([c]).length === 0, "most missed questions");
+  const t = practiceTotals([...list, o], new Date("2026-01-09T12:00:00Z")); check(t.attempts === 6 && t.days === 6 && t.thisWeek === 4, "practice totals");
+}
+console.log(failed ? `${failed} FAILED` : "ALL PASSED"); process.exit(failed ? 1 : 0);
