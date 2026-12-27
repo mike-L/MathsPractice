@@ -1,25 +1,25 @@
-// Checks the web app's marking code. Usage: node Tools/web_tests.mjs [file of handwriting read by the iPad version]
+// Checks the web app's code. Usage: node Tools/web_tests.mjs
+// Handwriting check: node Tools/web_tests.mjs writing <untidiness 0 to 1> <seed>
 import { readFileSync } from "node:fs";
-import { feedback, markOf, mostMissed, practiceTotals, progressOf, readAnswer, readingStats, splitDigits, targetMet, timeText } from "../docs/core.js";
+import { feedback, markOf, mostMissed, practiceTotals, progressOf, readAnswer, readingStats, targetMet, timeText } from "../docs/core.js";
 import { parseTestFile, questionsFor } from "../docs/tests.js";
+import { seeded, writeNumber } from "./handwriting.mjs";
 let failed = 0;
 const check = (ok, name) => { console.log(ok ? "PASS" : "FAIL", name); if (!ok) failed++; };
 
-if (process.argv[2]) {
-  const items = JSON.parse(readFileSync(process.argv[2]));
-  let same = 0, right = 0, misread = 0;
-  for (const i of items) {
-    const r = readAnswer(i.strokes), v = r.blank ? -2 : r.value ?? -1;
-    if (v === i.read && r.sure === i.sure) same++;
-    if (r.sure && v === i.answer) right++;
-    if (r.sure && v !== i.answer) misread++;
+if (process.argv[2] === "writing") {
+  const [mess, seed] = process.argv.slice(3).map(Number), pen = seeded(seed), pick = seeded(seed + 1);
+  for (const [name, gap, least, most] of [["apart", [4, 22], 0.88, 0.02], ["touching", [-14, 4], 0.85, 0.025]]) {
+    let right = 0, misread = 0;
+    for (let i = 0; i < 2000; i++) {
+      const n = pick() < 0.25 ? Math.floor(pick() * 10) : 10 + Math.floor(pick() * 135), r = readAnswer(writeNumber(n, pen, { mess, gap }));
+      if (r.sure) r.value === n ? right++ : misread++;
+    }
+    check(right / 2000 >= least && misread / 2000 <= most, `untidiness ${mess}, digits ${name}: ${(right / 20).toFixed(1)}% right, ${((2000 - right - misread) / 20).toFixed(1)}% ask parent, ${(misread / 20).toFixed(2)}% misread`);
   }
-  console.log(`${items.length} answers: ${same} same as iPad version, ${right} right, ${items.length - right - misread} ask parent, ${misread} misread`);
-  check(same / items.length > 0.998, "marks match the iPad version");
-  check(misread / items.length < 0.002, "under 0.2% misread");
 } else {
   const builtIn = parseTestFile(readFileSync(new URL("../docs/tests.json", import.meta.url), "utf8")), find = (id) => builtIn.find((t) => t.id === id);
-  check(builtIn.length === 12, "built-in tests load");
+  check(builtIn.length === 13, "built-in tests load");
   const numbers = (q) => q.text.match(/\d+/g).map(Number), all = Array.from({ length: 12 }, (_, i) => i + 1).join();
   let ok = true, ordered = true, plus = true;
   for (let i = 0; i < 1000; i++) {
@@ -33,6 +33,15 @@ if (process.argv[2]) {
     });
   }
   check(ok, "times tables, random"); check(ordered, "times tables, in order"); check(plus, "plus to 20 follows the worksheet");
+  let single = true;
+  for (let i = 0; i < 1000; i++) {
+    const q = questionsFor(find("single-digit-adding"), "random");
+    single &&= q.length === 10 && new Set(q.map((x) => x.text)).size === 10 && q.every((x, n) => {
+      const [a, b] = numbers(x);
+      return a >= 1 && a <= 9 && b >= 1 && b <= 9 && a + b === x.answer && (n < 6 ? x.answer <= 10 : x.answer > 10);
+    });
+  }
+  check(single, "single digit adding starts easy");
   const file = (test, extra = {}) => JSON.stringify({ format: "maths-practice-tests", version: 1, tests: [{ id: "a", title: "A", ...test }], ...extra });
   const one = (s) => questionsFor(parseTestFile(file({ sections: [s] }))[0], "random");
   check(one({ count: 20, op: "-", left: [1, 20], right: [1, 20] }).every((q) => q.answer >= 0), "subtraction never goes below zero");
@@ -48,7 +57,8 @@ if (process.argv[2]) {
   check(messages.every(Boolean), "every faulty file is refused with a plain message"); if (!messages.every(Boolean)) console.log(messages);
   check(readAnswer([]).blank && readAnswer([[[5, 5], [6, 6]]]).blank, "empty box and stray dot are blank");
   check(!readAnswer([Array.from({ length: 60 }, (_, i) => [(i * 37) % 70, (i * 53) % 60])]).sure, "scribble goes to parent");
-  check(splitDigits([[[0, 1], [2, 46], [41, 47]], [[38, 0], [49, 95]]]).length === 1, "two-stroke 4 stays one digit");
+  const four = readAnswer([[[0, 1], [2, 46], [41, 47]], [[38, 0], [49, 95]]]);
+  check(four.value === 4 && four.sure, "a two-stroke 4 stays one digit");
   const ink = [[[0, 0], [0, 20]]], q = { text: "7 × 6 =", answer: 42 };
   const test = (seconds, { wrong = 0, unsure = 0, date = "2026-01-01T09:00:00Z", order = "random", targetSeconds = 60 } = {}) => ({ testId: "t", title: "T", order, targetSeconds, seconds, date, checked: true,
     answers: Array.from({ length: 15 }, (_, i) => ({ question: q, appRead: i < wrong ? 41 : 42, appWasSure: i < 15 - unsure, parentRead: null, strokes: ink })) });

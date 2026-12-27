@@ -25,7 +25,7 @@ Results stay on that iPad and are not sent anywhere. Deleting the icon deletes t
 copies to iCloud (Share > Save to Files): one attempt as a picture and data, or all results as data.
 
 ## Changing the app
-Run the checks with `node Tools/web_tests.mjs`. After changing any file in `docs`, change `VERSION` in
+Run the checks with `node Tools/web_tests.mjs`, and `node Tools/web_tests.mjs writing 0.5 1` for the handwriting reading. After changing any file in `docs`, change `VERSION` in
 `docs/sw.js`, or iPads will keep using their saved copy.
 
 ## Other folders

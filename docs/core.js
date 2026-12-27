@@ -4,7 +4,7 @@ import { base64, scales } from "./weights.js";
 
 // ---------- Digit network: reads one 28×28 image ----------
 
-const SIZES = [300, 12, 7200, 24, 36864, 96, 960, 10];
+const SIZES = [300, 12, 7200, 24, 36864, 96, 1056, 11];
 const tensors = (() => {
   const raw = atob(base64);
   let at = 0;
@@ -42,6 +42,7 @@ function dense(x, w, b) {
   });
 }
 
+/** Chance of each digit 0 to 9, then of it not being one digit at all. */
 export function probabilities(image) {
   const t = tensors;
   const a = layer(image, 1, 28, t[0], t[1]);
@@ -53,7 +54,9 @@ export function probabilities(image) {
 
 // ---------- Reading an answer. A stroke is a list of [x, y] points ----------
 
-const MINIMUM_CONFIDENCE = 0.85;
+const MINIMUM_CONFIDENCE = 0.75; // for each digit
+const MINIMUM_LEAD = 0.4; // how far the best reading must be ahead of any different one
+const NOT_A_DIGIT = 10;
 
 export function bounds(strokes) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -81,9 +84,9 @@ function touching(a, b, reach) {
   return a.flatMap(filled).some(([x, y]) => pts.some(([u, v]) => Math.hypot(x - u, y - v) <= reach));
 }
 
-export function splitDigits(strokes) {
-  // Ignore stray dots from the Pencil resting on the glass.
-  const groups = strokes.filter((s) => { const b = bounds([s]); return Math.max(b.w, b.h) >= 6; }).map((s) => [s]);
+/** Joins strokes that overlap or touch. Used as one suggestion, and alone when there are many strokes. */
+function joinTouching(strokes) {
+  const groups = strokes.map((s) => [s]);
   const tallest = Math.max(0, ...groups.map((g) => bounds(g).h));
   const reach = Math.max(3, 0.06 * tallest);
 
@@ -130,7 +133,7 @@ function draw(strokes, radius, dx, dy) {
 }
 
 /** Longest side scaled to about 20 px, then centred by weight in a 28×28 image. */
-function rasterise(strokes, radius, degrees) {
+export function rasterise(strokes, radius, degrees) {
   const c = Math.cos((degrees * Math.PI) / 180), s = Math.sin((degrees * Math.PI) / 180);
   const turned = strokes.map((k) => k.map(([x, y]) => [c * x - s * y, s * x + c * y]));
   const b = bounds(turned), scale = (20 - 2 * radius) / Math.max(b.w, b.h, 1);
@@ -141,34 +144,58 @@ function rasterise(strokes, radius, degrees) {
   return m > 0 ? draw(fitted, radius, 13.5 - mx / m, 13.5 - my / m) : first;
 }
 
-function readDigit(strokes) {
-  const sum = new Array(10).fill(0), votes = new Set();
-  for (const [radius, degrees] of [[1.1, 0], [1.5, 0], [1.2, 8], [1.2, -8]]) {
-    const p = probabilities(rasterise(strokes, radius, degrees));
-    votes.add(p.indexOf(Math.max(...p)));
-    p.forEach((v, i) => { sum[i] += v / 4; });
-  }
-  const best = sum.indexOf(Math.max(...sum)), b = bounds(strokes);
-  const joined = b.w > b.h * 1.4; // probably two digits written as one
-  return { digit: best, sure: votes.size === 1 && sum[best] >= MINIMUM_CONFIDENCE && !joined };
+/** Average chances over slightly different pen widths and tilts, so one odd view cannot decide. */
+export function digitChances(strokes) {
+  const views = [[1.1, 0], [1.5, 0], [1.2, 8], [1.2, -8]], sum = new Array(11).fill(0);
+  for (const [radius, degrees] of views) probabilities(rasterise(strokes, radius, degrees)).forEach((v, i) => { sum[i] += v / views.length; });
+  return sum;
+}
+
+/** Every way of cutting the strokes, in the sequence they were written, into 1 to 4 digits. */
+function* cuts(n, from = 0, left = 4) {
+  if (from === n) yield [];
+  else if (left) for (let to = from + 1; to <= n; to++) for (const rest of cuts(n, to, left - 1)) yield [[from, to], ...rest];
 }
 
 /** Never told the expected answer, so it cannot be biased towards it. */
-export function readAnswer(strokes) {
-  const digits = splitDigits(strokes);
-  if (!digits.length) return { blank: true, value: null, sure: false };
-  if (digits.length > 4) return { blank: false, value: null, sure: false };
-  let value = 0, sure = true;
-  for (const d of digits) {
-    const r = readDigit(d);
-    value = value * 10 + r.digit;
-    sure = sure && r.sure;
-  }
-  // A digit much shorter than its neighbour is probably a piece of a badly split digit.
-  const heights = digits.map((d) => bounds(d).h);
-  if (Math.min(...heights) < 0.55 * Math.max(...heights)) sure = false;
-  if (digits.length > 1 && value < 10 ** (digits.length - 1)) sure = false;
-  return { blank: false, value, sure };
+export function readAnswer(all) {
+  // Ignore stray dots from the Pencil resting on the glass.
+  const strokes = all.filter((s) => { const b = bounds([s]); return Math.max(b.w, b.h) >= 6; });
+  if (!strokes.length) return { blank: true, value: null, sure: false };
+
+  const seen = new Map();
+  const chances = (group) => {
+    const key = group.map((s) => strokes.indexOf(s)).sort((a, b) => a - b).join();
+    if (!seen.has(key)) seen.set(key, digitChances(group));
+    return seen.get(key);
+  };
+  const ways = strokes.length <= 8 ? [...cuts(strokes.length)].map((c) => c.map(([a, b]) => strokes.slice(a, b))) : [];
+  const joined = joinTouching(strokes);
+  if (joined.length <= 4) ways.push(joined);
+
+  const readings = ways.map((way) => {
+    const groups = way.map((g) => ({ g, b: bounds(g) })).sort((p, q) => p.b.mx - q.b.mx);
+    const tallest = Math.max(...groups.map((x) => x.b.h));
+    let score = 0, value = 0, weakest = 1;
+    groups.forEach(({ g, b }, i) => {
+      const c = chances(g), digit = c.indexOf(Math.max(...c.slice(0, NOT_A_DIGIT)));
+      value = value * 10 + digit;
+      weakest = Math.min(weakest, c[digit]);
+      score += Math.log(c[digit] + 1e-6);
+      if (b.h < 0.55 * tallest) score -= 5 * (0.55 - b.h / tallest) + 1; // a small piece is probably part of its neighbour
+      if (i) {
+        // Digits sit side by side. Pieces on top of each other are one digit.
+        const a = groups[i - 1].b, apart = (b.mx - a.mx) / Math.max(4, Math.min(a.w, b.w), 0.3 * tallest);
+        if (apart < 0.75) score -= 6 * (0.75 - apart);
+      }
+    });
+    if (groups.length > 1 && value < 10 ** (groups.length - 1)) score -= 2; // numbers do not start with 0
+    return { value, score, weakest };
+  }).sort((a, b) => b.score - a.score);
+  if (!readings.length) return { blank: false, value: null, sure: false };
+  const best = readings[0], rival = readings.find((r) => r.value !== best.value);
+  const sure = best.weakest >= MINIMUM_CONFIDENCE && best.score > -1.6 && (!rival || best.score - rival.score >= MINIMUM_LEAD);
+  return { blank: false, value: best.value, sure, detail: { score: best.score, weakest: best.weakest, lead: rival ? best.score - rival.score : 99 } };
 }
 
 // ---------- Results ----------

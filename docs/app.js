@@ -4,7 +4,7 @@ import { ORDERS, parseTestFile, questionsFor } from "./tests.js";
 
 const app = document.getElementById("app");
 const COLUMNS = 3, rowsFor = (n) => Math.max(3, Math.ceil(n / COLUMNS));
-let results = [], builtIn = [], added = [], error = "", notice = "", offline = false, allowFinger = false, stop = () => {};
+let results = [], builtIn = [], added = [], error = "", notice = "", offline = false, update = null, allowFinger = false, stop = () => {};
 
 /** Opened test files replace a built-in test with the same id. */
 const allTests = () => [...builtIn.filter((b) => !added.some((a) => a.id === b.id)), ...added];
@@ -69,6 +69,7 @@ function home() {
 
   show(h("div", { class: "home" },
     h("h1", {}, "Maths Practice"),
+    h("div", { id: "update" }, updateNote()),
     message && h("p", { class: "note", role: "status" }, message),
     !installed && h("p", { class: "note" }, "On an iPad, tap Share, then Add to Home Screen, and always open it from that icon. It then works offline, and everything stays in one place."),
     h("div", { class: "panel" },
@@ -94,6 +95,12 @@ function home() {
     results.length > 0 && h("p", {}, h("button", { onclick: () => share([jsonFile("maths-results", results)]) }, "Share all results")),
     h("p", { class: "muted", id: "offline" }, offlineText())));
 }
+
+/** Offered on the home screen only, so a test is never interrupted. */
+const updateNote = () => (update ? h("p", { class: "note" }, "A new version is ready. ", h("button", { class: "main", onclick: () => {
+  navigator.serviceWorker.addEventListener("controllerchange", () => location.reload(), { once: true });
+  update.postMessage("update");
+} }, "Update now")) : "");
 
 const offlineText = () => (offline ? "✓ Ready to use offline" : "Not ready for offline use yet. Stay online and reopen the app.");
 
@@ -451,7 +458,17 @@ async function share(files) {
 // ---------- Start ----------
 
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("sw.js").catch(() => {});
+  navigator.serviceWorker.register("sw.js").then((r) => {
+    const ready = () => {
+      if (!r.waiting || !navigator.serviceWorker.controller) return;
+      update = r.waiting;
+      document.getElementById("update")?.replaceChildren(updateNote());
+    };
+    ready();
+    r.addEventListener("updatefound", () => r.installing?.addEventListener("statechange", ready));
+    // Home Screen apps can stay open for days, so look again whenever this one comes back to the front.
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) r.update().catch(() => {}); });
+  }).catch(() => {});
   navigator.serviceWorker.ready.then(() => {
     offline = true;
     document.getElementById("offline")?.replaceChildren(offlineText());
