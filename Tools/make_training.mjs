@@ -26,7 +26,7 @@ function joinedPhotos() {
 function notADigit() {
   const kind = random(), radius = u(0.9, 1.7);
   if (kind < 0.3) return joinedPhotos();
-  if (kind < 0.8) return rasterise(writeNumber(Math.floor(random() < 0.85 ? u(10, 100) : u(100, 145)), random, { mess: random(), gap: [-16, 8] }), radius, 0);
+  if (kind < 0.8) return rasterise(writeNumber(Math.floor(random() < 0.3 ? u(10, 20) : random() < 0.8 ? u(10, 100) : u(100, 145)), random, { mess: random(), gap: [-16, 8] }), radius, 0);
   if (kind < 0.88) return rasterise([writeDigit(4, () => random() * 0.45, 0.5)[0].slice(0, -1).concat([[u(50, 70), u(48, 64)]])], radius, 0); // the "L" of a 4
   if (kind < 0.93) { const w = u(-14, 14); return rasterise([[[0, 0], [30, w / 2], [60, w]]], radius, 0); } // a flat bar
   return rasterise([Array.from({ length: Math.floor(u(5, 14)) }, () => [u(0, 60), u(0, 80)])], radius, 0); // a scribble

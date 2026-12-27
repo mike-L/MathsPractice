@@ -77,6 +77,12 @@ function filled(stroke) {
   return out;
 }
 
+/** Two tall strokes standing beside each other without touching are two digits, however close or slanted. */
+function standApart(a, b, tallest) {
+  const p = bounds([a]), q = bounds([b]), shared = Math.min(p.y1, q.y1) - Math.max(p.y0, q.y0);
+  return Math.min(p.h, q.h) >= 0.64 * tallest && shared >= 0.8 * Math.min(p.h, q.h) && !touching([a], [b], 0.05 * tallest);
+}
+
 function touching(a, b, reach) {
   const p = bounds(a), q = bounds(b), r = reach + 0.5;
   if (p.x0 - r >= q.x1 || q.x0 - r >= p.x1 || p.y0 - r >= q.y1 || q.y0 - r >= p.y1) return false;
@@ -182,11 +188,12 @@ export function readAnswer(all) {
       value = value * 10 + digit;
       weakest = Math.min(weakest, c[digit]);
       score += Math.log(c[digit] + 1e-6);
+      if (g.some((x, m) => g.some((y, n) => n > m && standApart(x, y, tallest)))) score -= 4;
       if (b.h < 0.55 * tallest) score -= 5 * (0.55 - b.h / tallest) + 1; // a small piece is probably part of its neighbour
       if (i) {
         // Digits sit side by side. Pieces on top of each other are one digit.
         const a = groups[i - 1].b, apart = (b.mx - a.mx) / Math.max(4, Math.min(a.w, b.w), 0.3 * tallest);
-        if (apart < 0.75) score -= 6 * (0.75 - apart);
+        if (apart < 0.75 && !(g.length === 1 && groups[i - 1].g.length === 1 && standApart(groups[i - 1].g[0], g[0], tallest))) score -= 6 * (0.75 - apart);
       }
     });
     if (groups.length > 1 && value < 10 ** (groups.length - 1)) score -= 2; // numbers do not start with 0
