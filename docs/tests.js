@@ -48,6 +48,12 @@ function checkSection(s, where) {
   return section;
 }
 
+/** Only times tables offer a choice of order. Every other test is random. */
+export function ordersFor({ orders, sections }) {
+  const table = sections.every((s) => s.op === "×" && (s.left[0] === s.left[1] || s.right[0] === s.right[1]));
+  return table ? [...new Set(orders)] : ["random"];
+}
+
 /** Checks a test file and returns its tests. Throws an Error with a plain message if anything is wrong. */
 export function parseTestFile(text) {
   let file;
@@ -66,7 +72,7 @@ export function parseTestFile(text) {
     const sections = t.sections.map((s, k) => checkSection(s, `${name}, section ${k + 1}`));
     need(sections.reduce((n, s) => n + s.count, 0) <= MAX_QUESTIONS, `${name}: a test can have at most ${MAX_QUESTIONS} questions.`);
     const prompt = t.prompt ?? file.prompt;
-    return { id: t.id, title, orders: [...new Set(orders)], targetSeconds: t.targetSeconds ?? null, sections, prompt: typeof prompt === "string" ? prompt.slice(0, 2000) : "" };
+    return { id: t.id, title, orders: ordersFor({ orders, sections }), targetSeconds: t.targetSeconds ?? null, sections, prompt: typeof prompt === "string" ? prompt.slice(0, 2000) : "" };
   });
   need(new Set(tests.map((t) => t.id)).size === tests.length, "Two tests in the file have the same id.");
   return tests;
@@ -81,14 +87,15 @@ export function shuffled(list) {
   return a;
 }
 
-/** Sections always stay in sequence, so a test can get harder as it goes. "random" shuffles within each one. */
+/** Sections always stay in sequence, so a test can get harder as it goes. "random" shuffles within each one, repeating
+ *  questions if needed to reach the count. "inOrder" asks each question at most once, so a times table runs from 1 to 12. */
 export function questionsFor(test, order) {
   const out = [];
   for (const section of test.sections) {
-    const all = pool(section), picked = [];
+    const all = pool(section), picked = [], count = order === "inOrder" ? Math.min(section.count, all.length) : section.count;
     const sample = (n) => shuffled(all.keys()).slice(0, n).sort((a, b) => a - b).map((i) => all[i]);
-    while (section.count - picked.length >= all.length) picked.push(...all);
-    picked.push(...sample(section.count - picked.length));
+    while (count - picked.length >= all.length) picked.push(...all);
+    picked.push(...sample(count - picked.length));
     let next = picked;
     if (order === "random") {
       const clash = (list) => list.some((q, i) => q.text === (i ? list[i - 1] : out.at(-1))?.text);

@@ -2,7 +2,7 @@
 // Learning check: node Tools/web_tests.mjs learning <seed>
 // Handwriting check: node Tools/web_tests.mjs writing <untidiness 0 to 1> <seed>
 import { readFileSync } from "node:fs";
-import { feedback, markOf, mostMissed, practiceTotals, progressOf, readAnswer, readingStats, targetMet, timeText } from "../docs/core.js";
+import { feedback, markOf, mostMissed, practiceTotals, progressOf, readAnswer, readingStats, targetMet, timeText, titleOf } from "../docs/core.js";
 import { COPY_SETS, learn } from "../docs/learn.js";
 import { mixedQuestions, parseTestFile, questionsFor } from "../docs/tests.js";
 import { STYLES, seeded, writeNumber } from "./handwriting.mjs";
@@ -42,16 +42,16 @@ if (process.argv[2] === "writing") {
   const numbers = (q) => q.text.match(/\d+/g).map(Number), all = Array.from({ length: 12 }, (_, i) => i + 1).join();
   let ok = true, ordered = true, plus = true;
   for (let i = 0; i < 1000; i++) {
-    const q = questionsFor(find("times-table-7"), "random").map((x) => numbers(x)[1]), o = questionsFor(find("times-table-7"), "inOrder").map((x) => numbers(x)[1]), extra = o.slice(12);
+    const q = questionsFor(find("times-table-7"), "random").map((x) => numbers(x)[1]), o = questionsFor(find("times-table-7"), "inOrder").map((x) => numbers(x)[1]);
     ok &&= q.length === 15 && [...new Set(q)].sort((a, b) => a - b).join() === all && q.every((v, n) => v !== q[n - 1]);
-    ordered &&= o.slice(0, 12).join() === all && extra.length === 3 && extra[0] < extra[1] && extra[1] < extra[2];
+    ordered &&= o.join() === all;
     const p = questionsFor(find("plus-to-20"), "random");
     plus &&= p.length === 15 && new Set(p.map((x) => x.text)).size === 15 && p.every((x, n) => {
       const [a, b] = numbers(x), low = Math.min(a, b), high = Math.max(a, b);
       return a + b === x.answer && (n < 8 ? low >= 1 && low <= 9 && high >= 10 && high <= 20 : low >= 11 && high <= 19);
     });
   }
-  check(ok, "times tables, random"); check(ordered, "times tables, in order"); check(plus, "plus to 20 follows the worksheet");
+  check(ok, "times tables, random"); check(ordered, "times tables in order ask 1 to 12 once"); check(plus, "plus to 20 follows the worksheet");
   let single = true;
   for (let i = 0; i < 1000; i++) {
     const q = questionsFor(find("single-digit-adding"), "random");
@@ -71,6 +71,11 @@ if (process.argv[2] === "writing") {
   }
   const many = mixedQuestions(builtIn), few = mixedQuestions(parseTestFile(file({ sections: [{ count: 3, items: [{ text: "1 + 1 =", answer: 2 }] }] })));
   check(mixed && many.length === 15 && few.length === 1, "mixed test shares questions evenly, without repeats");
+  const both = { orders: ["inOrder", "random"] }, ordersOf = (...sections) => parseTestFile(file({ ...both, sections }))[0].orders.length;
+  check(ordersOf({ count: 15, op: "×", left: [1, 12], right: [7, 7] }) === 2 && ordersOf({ count: 5, op: "+", left: [1, 9], right: [1, 9] }) === 1
+    && ordersOf({ count: 5, op: "×", left: [2, 9], right: [2, 9] }) === 1 && builtIn.every((t) => (t.orders.length === 2) === t.id.startsWith("times-table-")), "only times tables offer a choice of order");
+  const named = (testId, order, more) => titleOf({ testId, title: "T", order, ...more });
+  check(named("times-table-7", "random") === "T, random order" && named("plus-to-20", "random") === "T" && named("x", "inOrder", { hasOrders: true }) === "T, in order", "only times tables name the order");
   const one = (s) => questionsFor(parseTestFile(file({ sections: [s] }))[0], "random");
   check(one({ count: 20, op: "-", left: [1, 20], right: [1, 20] }).every((q) => q.answer >= 0), "subtraction never goes below zero");
   check(one({ count: 12, op: "/", left: [1, 84], right: [7, 7] }).every((q) => numbers(q)[0] === q.answer * 7), "division always comes out whole");

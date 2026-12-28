@@ -29,7 +29,7 @@ file that uses the same `id`. The built-in tests are in `docs/tests.json` and us
 | `id` | Small letters, numbers and dashes. Past attempts are grouped by it, so keep it the same when editing a test. |
 | `title` | Up to 40 characters. |
 | `sections` | Groups of questions, always asked in this sequence. At most 24 questions in total. |
-| `orders` | Optional. `"inOrder"`, `"random"` or both. Random (the default) shuffles within each section. |
+| `orders` | Optional, for times tables only (`×` with one side fixed). `"inOrder"`, `"random"` or both. In order asks each question once, such as 1 to 12. Every other test is random, which shuffles within each section. |
 | `targetSeconds` | Optional. An attempt with everything right within this time earns a star. It never stops the test. |
 | `prompt` | Optional. The request the test was made from. It can also go at the top of the file, for all its tests. |
 
@@ -52,6 +52,6 @@ Or a written-out list, with text of up to 20 characters:
 { "count": 2, "items": [{ "text": "half of 18 =", "answer": 9 }, { "text": "double 7 =", "answer": 14 }] }
 ```
 
-If `count` is more than the number of possible questions, some repeat.
+If `count` is more than the number of possible questions, some repeat, except in order.
 
 Answers must be whole numbers from 0 to 9999. Fractions, decimals and negative answers can't be read yet.

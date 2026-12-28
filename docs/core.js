@@ -240,7 +240,8 @@ export const scoreOf = (r) => r.answers.filter((a) => markOf(a) === "correct").l
 export const needsCheck = (r) => r.answers.filter((a) => markOf(a) === "check").length;
 export const allCorrect = (r) => r.answers.length > 0 && scoreOf(r) === r.answers.length;
 export const targetMet = (r) => r.targetSeconds != null && allCorrect(r) && r.seconds <= r.targetSeconds;
-export const titleOf = (r) => `${r.title}, ${ORDERS[r.order].toLowerCase()}`;
+/** The order is only named for times tables, which have a choice. Attempts saved before `hasOrders` are known by their id. */
+export const titleOf = (r) => (r.hasOrders ?? r.testId.startsWith("times-table-") ? `${r.title}, ${ORDERS[r.order].toLowerCase()}` : r.title);
 
 /** Rounded up to a tenth, so a time just over a target never shows as the target. */
 export function timeText(seconds) {

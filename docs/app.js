@@ -1,7 +1,7 @@
 import { MODEL, allCorrect, bounds, feedback, markOf, mostMissed, needsCheck, practiceTotals, progressOf, readAnswer, readingStats, scoreOf, targetMet, timeText, titleOf } from "./core.js";
 import { COPY_SETS, MINIMUM_SAMPLES, learn } from "./learn.js";
 import * as store from "./store.js";
-import { ORDERS, mixedQuestions, parseTestFile, questionsFor, shuffled } from "./tests.js";
+import { ORDERS, mixedQuestions, ordersFor, parseTestFile, questionsFor, shuffled } from "./tests.js";
 
 const app = document.getElementById("app");
 const COLUMNS = 3, rowsFor = (n) => Math.max(3, Math.ceil(n / COLUMNS));
@@ -14,10 +14,10 @@ const skills = () => [...builtIn.filter((b) => !added.some((a) => a.id === b.id)
 const MIXED = { id: "mixed_mastery", title: "Mixed mastery", orders: ["random"], targetSeconds: 60 }, SKILLS_NEEDED = 3;
 const allTests = () => [...(masteredBy(current()).length >= SKILLS_NEEDED ? [MIXED] : []), ...skills()];
 
-/** Earning a star masters a skill. A parent's own choice, kept as { test id: true or false }, comes first. */
+/** Earning a star in random order masters a skill. A parent's own choice, kept as { test id: true or false }, comes first. */
 const choicesKey = (child) => `skills-${child?.id ?? "everyone"}`;
 const choicesFor = (child) => JSON.parse(localStorage[choicesKey(child)] ?? "{}");
-const starredBy = (child) => new Set(resultsFor(child).filter(targetMet).map((r) => r.testId));
+const starredBy = (child) => new Set(resultsFor(child).filter((r) => r.order === "random" && targetMet(r)).map((r) => r.testId));
 function masteredBy(child) {
   const starred = starredBy(child), choices = choicesFor(child);
   return skills().filter((t) => choices[t.id] ?? starred.has(t.id));
@@ -184,7 +184,7 @@ function skillsPage(child) {
   show(h("div", { class: "home" },
     h("div", { class: "bar" }, h("button", { onclick: home }, "Home")),
     h("h1", {}, child ? `${child.name}'s mastered skills` : "Mastered skills"),
-    h("p", { class: "muted" }, "A skill is ticked when a star is earned: everything right within the target time. Parent: tick or untick any skill to change what the mixed test includes."),
+    h("p", { class: "muted" }, "A skill is ticked when a star is earned: everything right within the target time. Times tables need a star in random order. Parent: tick or untick any skill to change what the mixed test includes."),
     h("div", { class: "panel" }, ...skills().map((t) => h("label", { class: "row" }, t.title, starred.has(t.id) && h("span", { class: "star" }, "★ Star earned"),
       h("input", { class: "end", type: "checkbox", checked: mastered.includes(t), onchange: (e) => {
         const choices = choicesFor(child);
@@ -270,7 +270,7 @@ function drawInk(c, strokes, width, map) {
 function runTest(test, order) {
   const child = current();
   writingPage(test === MIXED ? mixedQuestions(masteredBy(child)) : questionsFor(test, order), "Marking…", readerFor(child), async (started, seconds, answers) => {
-    const result = { id: crypto.randomUUID(), childId: child?.id ?? null, date: new Date(started).toISOString(), testId: test.id, title: test.title, order, targetSeconds: test.targetSeconds, seconds, checked: false, answers };
+    const result = { id: crypto.randomUUID(), childId: child?.id ?? null, date: new Date(started).toISOString(), testId: test.id, title: test.title, order, hasOrders: test.orders.length > 1, targetSeconds: test.targetSeconds, seconds, checked: false, answers };
     results.unshift(result);
     await saveResult(result);
     navigator.storage?.persist?.().catch(() => {});
@@ -693,7 +693,7 @@ try {
   results = (await store.loadAll("results")).filter((r) => r.testId).sort((a, b) => b.date.localeCompare(a.date));
   children = (await store.loadAll("children")).sort((a, b) => a.name.localeCompare(b.name));
   samples = await store.loadAll("samples");
-  added = (await store.loadAll("tests")).sort((a, b) => a.title.localeCompare(b.title));
+  added = (await store.loadAll("tests")).map((t) => ({ ...t, orders: ordersFor(t) })).sort((a, b) => a.title.localeCompare(b.title));
 } catch (e) {
   error = `Saved attempts could not be opened (${e?.message ?? e}). New ones may not be saved.`;
 }

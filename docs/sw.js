@@ -1,6 +1,6 @@
 // Keeps a copy of the app on the iPad so it opens with no internet.
 // Change VERSION whenever any file changes: iPads then offer "Update now", or switch when the app is closed and reopened.
-const VERSION = "maths-7";
+const VERSION = "maths-8";
 const FILES = ["./", "index.html", "style.css", "app.js", "core.js", "learn.js", "store.js", "tests.js", "tests.json", "weights.js", "manifest.webmanifest", "icon-180.png", "icon-512.png"];
 
 self.addEventListener("install", (e) => {
