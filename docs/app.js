@@ -1,14 +1,27 @@
 import { MODEL, allCorrect, bounds, feedback, markOf, mostMissed, needsCheck, practiceTotals, progressOf, readAnswer, readingStats, scoreOf, targetMet, timeText, titleOf } from "./core.js";
 import { COPY_SETS, MINIMUM_SAMPLES, learn } from "./learn.js";
 import * as store from "./store.js";
-import { ORDERS, parseTestFile, questionsFor, shuffled } from "./tests.js";
+import { ORDERS, mixedQuestions, parseTestFile, questionsFor, shuffled } from "./tests.js";
 
 const app = document.getElementById("app");
 const COLUMNS = 3, rowsFor = (n) => Math.max(3, Math.ceil(n / COLUMNS));
 let results = [], children = [], samples = [], builtIn = [], added = [], error = "", notice = "", offline = false, update = null, allowFinger = false, stop = () => {};
 
 /** Opened test files replace a built-in test with the same id. */
-const allTests = () => [...builtIn.filter((b) => !added.some((a) => a.id === b.id)), ...added];
+const skills = () => [...builtIn.filter((b) => !added.some((a) => a.id === b.id)), ...added];
+
+// Mixed mastery: one test that revises every mastered skill. Its id cannot clash with a test file's, which has no "_".
+const MIXED = { id: "mixed_mastery", title: "Mixed mastery", orders: ["random"], targetSeconds: 60 }, SKILLS_NEEDED = 3;
+const allTests = () => [...(masteredBy(current()).length >= SKILLS_NEEDED ? [MIXED] : []), ...skills()];
+
+/** Earning a star masters a skill. A parent's own choice, kept as { test id: true or false }, comes first. */
+const choicesKey = (child) => `skills-${child?.id ?? "everyone"}`;
+const choicesFor = (child) => JSON.parse(localStorage[choicesKey(child)] ?? "{}");
+const starredBy = (child) => new Set(resultsFor(child).filter(targetMet).map((r) => r.testId));
+function masteredBy(child) {
+  const starred = starredBy(child), choices = choicesFor(child);
+  return skills().filter((t) => choices[t.id] ?? starred.has(t.id));
+}
 
 /** Makes an element: h("p", { class: "x" }, "text", child). */
 function h(tag, props = {}, ...children) {
@@ -98,6 +111,7 @@ function home() {
       h("span", { class: "end" }, p.targetFirstMet && h("span", { class: "star", "aria-label": "Target met" }, "★ "), p.best == null ? `Latest ${timeText(p.latest.seconds)}` : `Best ${timeText(p.best)}`, " ›")))),
     section("Latest attempts", ...mine.slice(0, 5).map((r) => attemptRow(r, titleOf(r), home))),
 
+    mixedSection(child),
     child && handwritingSection(child),
     unassigned.length > 0 && section("Attempts without a child", h("div", { class: "row muted" }, "Open one, then choose whose it is."), ...unassigned.map((r) => attemptRow(r, titleOf(r), home)),
       h("div", { class: "row" }, h("button", { class: "end", onclick: () => deleteDialog(null, unassigned) }, "Delete these attempts"))),
@@ -153,6 +167,30 @@ function faceDown(test, order) {
   show(h("div", { class: "facedown" },
     h("button", { class: "page", onclick: () => runTest(test, order) }, h("strong", {}, test.title), test.orders.length > 1 && ORDERS[order], h("br"), h("br"), "Tap to flip the page and start the timer"),
     h("button", { onclick: home }, "Back")));
+}
+
+// ---------- Mixed mastery ----------
+
+function mixedSection(child) {
+  const mastered = masteredBy(child), more = SKILLS_NEEDED - mastered.length;
+  return section("Mixed mastery",
+    h("div", { class: "row" }, h("span", {}, h("b", {}, plural(mastered.length, "skill")), ` mastered. ${more > 0 ? `${more} more to open the mixed test.` : "The mixed test revises them all together."}`),
+      h("span", { class: "end segments" }, h("button", { onclick: () => skillsPage(child) }, "Choose skills"),
+        more <= 0 && h("button", { class: "main", onclick: () => faceDown(MIXED, "random") }, "Start mixed test"))));
+}
+
+function skillsPage(child) {
+  const starred = starredBy(child), mastered = masteredBy(child);
+  show(h("div", { class: "home" },
+    h("div", { class: "bar" }, h("button", { onclick: home }, "Home")),
+    h("h1", {}, child ? `${child.name}'s mastered skills` : "Mastered skills"),
+    h("p", { class: "muted" }, "A skill is ticked when a star is earned: everything right within the target time. Parent: tick or untick any skill to change what the mixed test includes."),
+    h("div", { class: "panel" }, ...skills().map((t) => h("label", { class: "row" }, t.title, starred.has(t.id) && h("span", { class: "star" }, "★ Star earned"),
+      h("input", { class: "end", type: "checkbox", checked: mastered.includes(t), onchange: (e) => {
+        const choices = choicesFor(child);
+        if (e.target.checked === starred.has(t.id)) delete choices[t.id]; else choices[t.id] = e.target.checked;
+        localStorage[choicesKey(child)] = JSON.stringify(choices);
+      } }))))));
 }
 
 // ---------- Progress ----------
@@ -231,7 +269,7 @@ function drawInk(c, strokes, width, map) {
 
 function runTest(test, order) {
   const child = current();
-  writingPage(questionsFor(test, order), "Marking…", readerFor(child), async (started, seconds, answers) => {
+  writingPage(test === MIXED ? mixedQuestions(masteredBy(child)) : questionsFor(test, order), "Marking…", readerFor(child), async (started, seconds, answers) => {
     const result = { id: crypto.randomUUID(), childId: child?.id ?? null, date: new Date(started).toISOString(), testId: test.id, title: test.title, order, targetSeconds: test.targetSeconds, seconds, checked: false, answers };
     results.unshift(result);
     await saveResult(result);
@@ -380,7 +418,7 @@ function drawAnswer(c, strokes, x, y, w, t) {
 
 function resultsPage(r, back = home) {
   const change = async (edit) => { edit(); await saveResult(r); resultsPage(r, back); };
-  const test = allTests().find((t) => t.id === r.testId && t.orders.includes(r.order));
+  const test = [...(masteredBy(childOf(r)).length >= SKILLS_NEEDED ? [MIXED] : []), ...skills()].find((t) => t.id === r.testId && t.orders.includes(r.order));
   const waiting = needsCheck(r);
   const cards = r.answers.map((a) => {
     const mark = markOf(a), picture = h("canvas", { width: 440, height: 168, "aria-hidden": "true" });
@@ -446,7 +484,7 @@ function deleteDialog(child, attempts) {
       home();
     } },
       h("b", {}, "Delete all attempts?"),
-      h("p", {}, `This deletes ${whose}${plural(attempts.length, "attempt")}, with the handwriting and times, from this iPad. It cannot be undone.${child ? " Copied numbers are kept." : ""} To keep a copy, cancel and use Share first.`),
+      h("p", {}, `This deletes ${whose}${plural(attempts.length, "attempt")}, with the handwriting and times, from this iPad. It cannot be undone.${child ? " Copied numbers are kept." : ""} Stars go too, so tick any skills to keep under Choose skills. To keep a copy, cancel and use Share first.`),
       h("div", {}, "To go ahead, type ", h("b", {}, words)),
       input,
       h("div", { class: "actions" }, h("button", { type: "button", onclick: () => dialog.close() }, "Cancel"), go)));
@@ -488,6 +526,7 @@ async function removeChild(child) {
     await store.remove("children", child.id);
     samples = samples.filter((s) => s.childId !== child.id);
     children = children.filter((c) => c !== child);
+    localStorage.removeItem(choicesKey(child));
   } catch (e) { notice = `${child.name} could not be removed (${e?.message ?? e}).`; }
   home();
 }

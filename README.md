@@ -18,7 +18,9 @@ Always open it from the icon: Safari and the icon keep separate results.
 4. Add each child under "Who is practising?" to keep their times and progress apart. Open an earlier attempt to choose
    whose it is. "Copy these numbers" (four goes of 12, best spread over a few days) lets the app adapt its reading to that
    child. The adapted reading is only used when it does better on numbers it had not seen.
-5. If an answer could not be read, a parent taps it and enters what was written. To check the handwriting reading,
+5. Earning a star (everything right within the target time) masters a skill. "Choose skills" lets a parent add or remove
+   skills. With three or more, Mixed mastery gives 15 questions shared between them.
+6. If an answer could not be read, a parent taps it and enters what was written. To check the handwriting reading,
    compare every "Read as" with the writing, fix any mistakes and tap "All readings are right".
 
 New tests come from files: see [TEST-FILES.md](TEST-FILES.md).

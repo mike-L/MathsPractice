@@ -98,3 +98,13 @@ export function questionsFor(test, order) {
   }
   return out.map(({ text, answer }) => ({ text, answer }));
 }
+
+/** Revision of several tests at once: the questions are shared evenly between them, without repeats, then shuffled. */
+export function mixedQuestions(tests, count = 15) {
+  const pools = shuffled(tests).map((t) => shuffled(t.sections.flatMap(pool))), picked = new Map();
+  while (picked.size < count && pools.some((p) => p.length)) for (const p of pools) {
+    while (p.length && picked.has(p.at(-1).text)) p.pop();
+    if (p.length && picked.size < count) { const q = p.pop(); picked.set(q.text, { text: q.text, answer: q.answer }); }
+  }
+  return shuffled([...picked.values()]);
+}

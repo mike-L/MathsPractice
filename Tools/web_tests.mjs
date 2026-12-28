@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { feedback, markOf, mostMissed, practiceTotals, progressOf, readAnswer, readingStats, targetMet, timeText } from "../docs/core.js";
 import { COPY_SETS, learn } from "../docs/learn.js";
-import { parseTestFile, questionsFor } from "../docs/tests.js";
+import { mixedQuestions, parseTestFile, questionsFor } from "../docs/tests.js";
 import { STYLES, seeded, writeNumber } from "./handwriting.mjs";
 let failed = 0;
 const check = (ok, name) => { console.log(ok ? "PASS" : "FAIL", name); if (!ok) failed++; };
@@ -62,6 +62,15 @@ if (process.argv[2] === "writing") {
   }
   check(single, "single digit adding starts easy");
   const file = (test, extra = {}) => JSON.stringify({ format: "maths-practice-tests", version: 1, tests: [{ id: "a", title: "A", ...test }], ...extra });
+  const three = ["times-table-2", "plus-to-20", "single-digit-adding"].map(find);
+  let mixed = true;
+  for (let i = 0; i < 500; i++) {
+    const q = mixedQuestions(three), times = q.filter((x) => x.text.includes("×")).length;
+    const right = q.every((x) => { const [m, n] = numbers(x); return x.answer === (x.text.includes("×") ? m * n : m + n); });
+    mixed &&= q.length === 15 && times === 5 && right && new Set(q.map((x) => x.text)).size === 15;
+  }
+  const many = mixedQuestions(builtIn), few = mixedQuestions(parseTestFile(file({ sections: [{ count: 3, items: [{ text: "1 + 1 =", answer: 2 }] }] })));
+  check(mixed && many.length === 15 && few.length === 1, "mixed test shares questions evenly, without repeats");
   const one = (s) => questionsFor(parseTestFile(file({ sections: [s] }))[0], "random");
   check(one({ count: 20, op: "-", left: [1, 20], right: [1, 20] }).every((q) => q.answer >= 0), "subtraction never goes below zero");
   check(one({ count: 12, op: "/", left: [1, 84], right: [7, 7] }).every((q) => numbers(q)[0] === q.answer * 7), "division always comes out whole");
