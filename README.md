@@ -12,7 +12,8 @@ Always open it from the icon: Safari and the icon keep separate results.
 ## Use it
 1. Choose a test and tap Start. The child taps the page to flip it, which starts the timer. It counts up and never
    cuts them off.
-2. They write with the Pencil. The small x beside a box clears it. The attempt ends when they tap Done.
+2. They write with the Pencil. The small x beside a box clears it. The attempt ends when they tap Done. If any boxes are
+   empty, the app checks first.
 3. "Practise again" starts another go straight away. Tap a test under Progress for its times, chart and most
    missed questions. Only attempts with everything right count towards the best time.
 4. Add each child under "Who is practising?" to keep their times and progress apart. Open an earlier attempt to choose
@@ -20,8 +21,14 @@ Always open it from the icon: Safari and the icon keep separate results.
    child. The adapted reading is only used when it does better on numbers it had not seen.
 5. Earning a star (everything right within the target time) masters a skill. Times tables need the star in random order. "Choose skills" lets a parent add or remove
    skills. With three or more, Mixed mastery gives 15 questions shared between them.
-6. If an answer could not be read, a parent taps it and enters what was written. To check the handwriting reading,
+6. If the app cannot read some answers, it asks the child to write them again, untimed, before showing any marks. A rewrite
+   only counts if it is clear and the first try could be the same number. Anything else stays orange: a parent
+   taps it and enters what was written. Both tries are shown. To check the handwriting reading,
    compare every "Read as" with the writing, fix any mistakes and tap "All readings are right".
+
+Changing a reading, confirming readings, moving or deleting attempts, removing a child and choosing skills all need the
+4-digit parent code, chosen on the home screen of each iPad. It locks again on leaving the page. A forgotten code can be
+replaced 24 hours after asking, and the home screen shows that this happened. Results are kept.
 
 New tests come from files: see [TEST-FILES.md](TEST-FILES.md).
 

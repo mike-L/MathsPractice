@@ -1,4 +1,4 @@
-import { MODEL, allCorrect, bounds, feedback, markOf, mostMissed, needsCheck, practiceTotals, progressOf, readAnswer, readingStats, scoreOf, targetMet, timeText, titleOf } from "./core.js";
+import { MODEL, allCorrect, bounds, couldBe, feedback, markOf, mostMissed, needsCheck, practiceTotals, progressOf, readAnswer, readingOf, readingStats, realStrokes, scoreOf, targetMet, timeText, titleOf } from "./core.js";
 import { COPY_SETS, MINIMUM_SAMPLES, learn } from "./learn.js";
 import * as store from "./store.js";
 import { ORDERS, mixedQuestions, ordersFor, parseTestFile, questionsFor, shuffled } from "./tests.js";
@@ -39,6 +39,7 @@ function h(tag, props = {}, ...children) {
 function show(...children) {
   stop();
   stop = () => {};
+  unlocked = false;
   app.replaceChildren(...(error ? [h("div", { class: "error", role: "alert" }, error)] : []), ...children);
   scrollTo(0, 0);
 }
@@ -57,7 +58,7 @@ const resultsFor = (child) => results.filter((r) => childOf(r) === child);
 const choose = (child) => { if (child) localStorage.child = child.id; };
 const readerFor = (child) => (child?.reader && child.learned.model === MODEL ? child.reader : undefined);
 const pause = () => new Promise((r) => setTimeout(r, 0));
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 
 async function saveResult(r) {
   try {
@@ -66,6 +67,70 @@ async function saveResult(r) {
   } catch (e) {
     error = `This attempt could not be saved on the iPad (${e?.message ?? e}). Use Share to keep a copy.`;
   }
+}
+
+// ---------- Parent code ----------
+
+// Kept as { code, set: date, reset: true if the last code was forgotten, from: when a new one may be chosen }.
+// It keeps children from changing marks. It is not strong security, so a forgotten code can be replaced after a day.
+const DAY = 24 * 60 * 60 * 1000;
+let unlocked = false; // true while a parent is changing the results page on screen
+const lock = {
+  get now() { return JSON.parse(localStorage.parent ?? "{}"); },
+  set now(v) { localStorage.parent = JSON.stringify(v); },
+};
+document.addEventListener("visibilitychange", () => { if (document.hidden) unlocked = false; });
+
+/** Runs `then` once a parent has entered the code, or `otherwise` if they do not. */
+function askCode(then, otherwise = () => {}) {
+  if (!lock.now.code) return chooseCode(then, otherwise);
+  const { from } = lock.now;
+  codeDialog("Parent code", "Enter the parent code to go on.", "Continue", (typed) => {
+    const { code, set, reset } = lock.now;
+    if (typed !== code) return "That is not the code.";
+    lock.now = { code, set, reset }; // knowing the code cancels a request to replace it
+  }, then, otherwise, !from ? ["Forgot the code?", () => {
+    if (confirm("Choose a new parent code? For safety, this can be done 24 hours from now. Results are kept, and the home screen will show that it was asked for.")) lock.now = { ...lock.now, from: Date.now() + DAY };
+    otherwise();
+    home();
+  }] : Date.now() >= from && ["Choose a new code", () => chooseCode(then, otherwise, true)]);
+}
+
+function chooseCode(then = () => {}, otherwise = () => {}, reset = false) {
+  codeDialog("Choose a parent code", "Use 4 numbers your children will not guess, and not a code you use for anything else. Marks can only be changed with it.", "Save", (typed) => {
+    if (!/^\d{4}$/.test(typed)) return "Use exactly 4 numbers.";
+    lock.now = { code: typed, set: new Date().toISOString(), reset };
+  }, then, otherwise, null, false);
+}
+
+/** `check` returns what is wrong with the code typed, if anything. */
+function codeDialog(title, words, action, check, then, otherwise, extra, hidden = true) {
+  let next = otherwise;
+  const input = h("input", { class: hidden ? "code" : "", inputmode: "numeric", maxlength: 4, autocomplete: "off", "aria-label": title }), problem = h("div", { class: "problem", role: "alert" });
+  const leave = (then) => { next = then; dialog.close(); };
+  const dialog = h("dialog", { onclose: () => { dialog.remove(); next(); } },
+    h("form", { onsubmit: (e) => {
+      e.preventDefault();
+      const wrong = check(input.value.trim());
+      if (!wrong) return leave(then);
+      problem.textContent = wrong;
+      input.value = "";
+      input.focus();
+    } },
+      h("b", {}, title), h("div", {}, words), input, problem,
+      h("div", { class: "actions" }, extra && h("button", { type: "button", onclick: () => leave(extra[1]) }, extra[0]),
+        h("button", { type: "button", onclick: () => dialog.close() }, "Cancel"), h("button", { class: "main" }, action))));
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+function codeSection() {
+  const { code, set, reset, from } = lock.now;
+  return section("For a parent",
+    h("div", { class: "row" }, h("span", {}, code ? `Parent code chosen ${dateText(set, true)}${reset ? ", after the old one was forgotten" : ""}.` : "Choose a code, so only you can change marks."),
+      h("button", { class: "end", onclick: () => (code ? askCode(() => chooseCode(home)) : chooseCode(home)) }, code ? "Change code" : "Choose a code")),
+    ...(from ? [h("div", { class: "row star" }, h("span", {}, `Someone asked to replace the parent code. ${Date.now() < from ? `That will be possible from ${dateText(from, true)}.` : "That is possible now."}`),
+      h("button", { class: "end", onclick: () => askCode(home) }, Date.now() < from ? "Keep my code" : "Enter or replace code"))] : []));
 }
 
 // ---------- Home ----------
@@ -105,6 +170,7 @@ function home() {
     h("button", { class: "main start", onclick: () => faceDown(test, order) }, "Start"),
     totals.attempts > 0 && h("p", { class: "totals" }, h("b", {}, plural(totals.attempts, "attempt")), ` on ${plural(totals.days, "day")}. `, h("b", {}, String(totals.thisWeek)), " in the last 7 days."),
 
+    (!lock.now.code || lock.now.from) && codeSection(),
     section("For a parent to check", ...waiting.slice(0, 5).map((r) => attemptRow(r, titleOf(r), home))),
     section("Progress", ...progressOf(mine).map((p) => h("button", { class: "row", onclick: () => progressPage(p.key) },
       p.title, h("span", { class: "muted" }, plural(p.attempts.length, "attempt")),
@@ -114,15 +180,16 @@ function home() {
     mixedSection(child),
     child && handwritingSection(child),
     unassigned.length > 0 && section("Attempts without a child", h("div", { class: "row muted" }, "Open one, then choose whose it is."), ...unassigned.map((r) => attemptRow(r, titleOf(r), home)),
-      h("div", { class: "row" }, h("button", { class: "end", onclick: () => deleteDialog(null, unassigned) }, "Delete these attempts"))),
+      h("div", { class: "row" }, h("button", { class: "end", onclick: () => askCode(() => deleteDialog(null, unassigned)) }, "Delete these attempts"))),
 
+    lock.now.code && !lock.now.from && codeSection(),
     section("Tests", h("div", { class: "row" }, h("span", {}, "Open a test file saved in iCloud Drive or on this iPad"), file, h("button", { class: "end", onclick: () => file.click() }, "Open test file")),
       ...added.map((t) => h("div", { class: "row" }, t.title, t.prompt && h("span", { class: "muted prompt" }, t.prompt), h("button", { class: "end", onclick: () => removeTest(t) }, "Remove")))),
     stats.written > 0 && section("Handwriting reading, from checked attempts",
-      ...[["Answers checked", stats.written], ["Read correctly", stats.right], ["Asked a parent", stats.asked], ["Misread without asking", stats.misread]]
+      ...[["Answers checked", stats.written], ["Read correctly", stats.right], ["Not sure at first", stats.asked], ["Misread without asking", stats.misread]]
         .map(([name, n]) => h("div", { class: "row" }, name, h("b", { class: "end" }, String(n))))),
     mine.length > 0 && h("p", {}, h("button", { onclick: () => share([jsonFile(`maths-results${fileName(child)}`, mine)]) }, "Share all results"), " ",
-      h("button", { onclick: () => deleteDialog(child, mine) }, "Delete all attempts")),
+      h("button", { onclick: () => askCode(() => deleteDialog(child, mine)) }, "Delete all attempts")),
     h("p", { class: "muted", id: "offline" }, offlineText())));
 }
 
@@ -175,7 +242,7 @@ function mixedSection(child) {
   const mastered = masteredBy(child), more = SKILLS_NEEDED - mastered.length;
   return section("Mixed mastery",
     h("div", { class: "row" }, h("span", {}, h("b", {}, plural(mastered.length, "skill")), ` mastered. ${more > 0 ? `${more} more to open the mixed test.` : "The mixed test revises them all together."}`),
-      h("span", { class: "end segments" }, h("button", { onclick: () => skillsPage(child) }, "Choose skills"),
+      h("span", { class: "end segments" }, h("button", { onclick: () => askCode(() => skillsPage(child)) }, "Choose skills"),
         more <= 0 && h("button", { class: "main", onclick: () => faceDown(MIXED, "random") }, "Start mixed test"))));
 }
 
@@ -274,25 +341,40 @@ function runTest(test, order) {
     results.unshift(result);
     await saveResult(result);
     navigator.storage?.persist?.().catch(() => {});
-    resultsPage(result);
+    writeAgain(result, child);
   });
 }
 
-/** A page of questions with a box for each answer. Calls `finished` with what was written and how it was read. */
-function writingPage(questions, message, reader, finished) {
+/** Asks for unclear answers again before any marks are shown. Anything still unclear, or unlike the first try, is left for a parent. */
+function writeAgain(result, child) {
+  const unclear = result.answers.filter((a) => markOf(a) === "check"), reader = readerFor(child);
+  if (!unclear.length) return resultsPage(result);
+  writingPage(unclear.map((a) => a.question), "Marking…", reader, async (started, seconds, again) => {
+    again.forEach((b, i) => {
+      if (b.strokes.length) unclear[i].rewrite = { strokes: b.strokes, appRead: b.appRead, appWasSure: b.appWasSure, alike: b.appRead != null && couldBe(unclear[i].strokes, b.appRead, reader) };
+    });
+    await saveResult(result);
+    resultsPage(result);
+  }, unclear.map((a) => a.strokes));
+}
+
+/** A page of questions with a box for each answer. Calls `finished` with what was written and how it was read.
+ *  With `before`, it is untimed and shows that earlier writing beside each question. */
+function writingPage(questions, message, reader, finished, before = null) {
   const ROWS = rowsFor(questions.length), longest = Math.max(...questions.map((q) => q.text.length));
   const pct = (v) => `${v * 100}%`;
   const cell = (i) => ({ x: Math.floor(i / ROWS) / COLUMNS, y: (i % ROWS) / ROWS, w: 1 / COLUMNS, h: 1 / ROWS });
   // Points are stored as fractions of the page, so writing stays in its box when the iPad is rotated.
-  let ink = [], current = null;
+  let ink = [], current = null, penAt = 0;
+  const cleared = questions.map(() => []); // when each box was cleared, in seconds, so lost answers can be traced
   const canvas = h("canvas", { "aria-label": "Writing area" });
   const labels = [];
-  const time = h("div", { class: "time", role: "timer" }, "0:00");
-  const done = h("button", { class: "main done", onclick: finish }, "Done");
+  const time = before ? h("div", { class: "ask" }, "The timer has stopped. I could not read these, so please write the same numbers again, neatly.") : h("div", { class: "time", role: "timer" }, "0:00");
+  const done = h("button", { class: "main done", onclick: tryFinish }, "Done");
   const sheet = h("div", { class: "sheet" },
     ...questions.flatMap((q, i) => {
       const c = cell(i);
-      const label = h("div", { class: "question", style: { left: pct(c.x), top: pct(c.y), width: pct(c.w * 0.39), height: pct(c.h) } }, q.text);
+      const label = h("div", { class: before ? "question again" : "question", style: { left: pct(c.x), top: pct(c.y), width: pct(c.w * 0.39), height: pct(c.h) } }, h("span", {}, q.text), before && inkPicture([before[i]]));
       labels.push(label);
       return [label, h("div", { class: "box", style: { left: pct(c.x + c.w * 0.42), top: pct(c.y + c.h * 0.1), width: pct(c.w * 0.45), height: pct(c.h * 0.8) } })];
     }),
@@ -300,7 +382,13 @@ function writingPage(questions, message, reader, finished) {
     ...questions.map((_, i) => {
       const c = cell(i);
       return h("button", { class: "clear", "aria-label": `Clear answer ${i + 1}`, style: { left: pct(c.x + c.w * 0.935), top: pct(c.y + c.h / 2) },
-        onclick: () => { ink = ink.filter((s) => boxOf(s) !== i); redraw(); } }, "ⓧ");
+        onclick: (e) => {
+          if (e.pointerType === "touch" && Date.now() - penAt < 1000) return; // a palm, not a tap
+          const kept = ink.filter((s) => boxOf(s) !== i);
+          if (kept.length < ink.length) cleared[i].push((Date.now() - started) / 1000);
+          ink = kept;
+          redraw();
+        } }, "ⓧ");
     }));
   show(h("div", { class: "test" }, h("header", {}, time, done), sheet));
 
@@ -339,6 +427,7 @@ function writingPage(questions, message, reader, finished) {
   function endStroke() {
     if (!current) return;
     current.end = Date.now();
+    if (current.type === "pen") penAt = current.end;
     ink.push(current);
     current = null;
   }
@@ -367,15 +456,31 @@ function writingPage(questions, message, reader, finished) {
   for (const type of ["touchstart", "touchmove"]) canvas.addEventListener(type, (e) => e.preventDefault(), { passive: false });
 
   const started = Date.now();
-  const clock = setInterval(() => {
+  const clock = before ? 0 : setInterval(() => {
     const s = Math.floor((Date.now() - started) / 1000);
     time.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
   }, 100);
   stop = () => { clearInterval(clock); watcher.disconnect(); };
 
-  async function finish() {
+  /** Checks before finishing with empty boxes, in case Done was touched by accident or an answer was cleared. */
+  function tryFinish() {
     if (done.disabled) return;
-    const seconds = Math.max(0, Date.now() - started) / 1000;
+    const at = Date.now();
+    endStroke();
+    const w = canvas.clientWidth, t = canvas.clientHeight, written = realStrokes(ink.map((s) => s.points.map(([x, y]) => [x * w, y * t])));
+    const empty = questions.length - new Set(written.map((points) => boxOf({ points: points.map(([x, y]) => [x / w, y / t]) }))).size;
+    if (!empty) return finish(at);
+    const dialog = h("dialog", { onclose: () => dialog.remove() },
+      h("b", {}, `${plural(empty, "box", "boxes")} ${empty === 1 ? "is" : "are"} empty`),
+      h("p", {}, before ? "Do you want to finish anyway?" : "The timer is still running. If you finish now, your time is when you tapped Done."),
+      h("div", { class: "actions" }, h("button", { onclick: () => { dialog.close(); finish(at); } }, "Finish"), h("button", { class: "main", onclick: () => dialog.close() }, "Keep going")));
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
+  async function finish(at) {
+    if (done.disabled) return;
+    const seconds = Math.max(0, at - started) / 1000;
     done.disabled = true;
     clearInterval(clock);
     endStroke();
@@ -390,7 +495,7 @@ function writingPage(questions, message, reader, finished) {
       const strokes = boxes[id].map((s) => s.points.map(([x, y]) => [round(x * w), round(y * t)]));
       const r = readAnswer(strokes, reader);
       return {
-        id, question, appRead: r.value, appWasSure: r.sure, parentRead: null, strokes: r.blank ? [] : strokes,
+        id, question, appRead: r.value, appWasSure: r.sure, parentRead: null, strokes: r.blank ? [] : strokes, cleared: cleared[id],
         finishedAt: r.blank ? null : (Math.max(...boxes[id].map((s) => s.end)) - started) / 1000,
       };
     });
@@ -405,6 +510,10 @@ const SYMBOLS = { correct: "✓", wrong: "✗", blank: "–", check: "?" };
 function caption(a) {
   if (!a.strokes.length) return "No answer";
   if (a.parentRead != null) return `Parent read ${a.parentRead}`;
+  if (a.rewrite) {
+    const { appRead, appWasSure, alike } = a.rewrite;
+    return appWasSure && alike ? `Rewritten as ${appRead}` : appWasSure ? `Rewritten as ${appRead}. Same number?` : "Rewritten, still not clear";
+  }
   if (a.appRead == null) return "Could not read";
   return a.appWasSure ? `Read as ${a.appRead}` : `Not sure. Is it ${a.appRead}?`;
 }
@@ -416,19 +525,39 @@ function drawAnswer(c, strokes, x, y, w, t) {
   drawInk(c, strokes, 4 * s, ([px, py]) => [(px - b.mx) * s + x + w / 2, (py - b.my) * s + y + t / 2]);
 }
 
+/** The first try and, beside it, any rewrite. */
+const triesOf = (a) => [a.strokes, ...(a.rewrite ? [a.rewrite.strokes] : [])];
+function drawTries(c, tries, x, y, w, t) {
+  const each = w / tries.length;
+  tries.forEach((strokes, i) => {
+    drawAnswer(c, strokes, x + i * each, y, each, t);
+    if (i) { c.fillStyle = "#bbb"; c.fillRect(x + i * each, y + 6, 1, t - 12); }
+  });
+}
+function inkPicture(tries) {
+  const picture = h("canvas", { width: 440, height: 168, "aria-hidden": "true" }), c = picture.getContext("2d");
+  c.scale(2, 2);
+  drawTries(c, tries, 0, 0, 220, 84);
+  picture.style.objectFit = "contain";
+  return picture;
+}
+
 function resultsPage(r, back = home) {
-  const change = async (edit) => { edit(); await saveResult(r); resultsPage(r, back); };
+  const parent = (then, otherwise) => (unlocked ? then() : askCode(() => { unlocked = true; then(); }, otherwise));
+  const change = async (edit) => {
+    const open = unlocked;
+    edit();
+    await saveResult(r);
+    resultsPage(r, back);
+    unlocked = open; // stays open for a parent until they leave this page
+  };
   const test = [...(masteredBy(childOf(r)).length >= SKILLS_NEEDED ? [MIXED] : []), ...skills()].find((t) => t.id === r.testId && t.orders.includes(r.order));
   const waiting = needsCheck(r);
   const cards = r.answers.map((a) => {
-    const mark = markOf(a), picture = h("canvas", { width: 440, height: 168, "aria-hidden": "true" });
-    const c = picture.getContext("2d");
-    c.scale(2, 2);
-    drawAnswer(c, a.strokes, 0, 0, 220, 84);
-    picture.style.objectFit = "contain";
-    return h("button", { class: "card", style: { "--mark": `var(--${mark})` }, disabled: !a.strokes.length, onclick: () => correct(r, a, change) },
+    const mark = markOf(a);
+    return h("button", { class: "card", style: { "--mark": `var(--${mark})` }, disabled: !a.strokes.length, onclick: () => parent(() => correct(r, a, change)) },
       h("div", {}, h("b", {}, a.question.text), h("span", { class: "symbol", "aria-label": mark }, SYMBOLS[mark])),
-      picture,
+      inkPicture(triesOf(a)),
       h("div", {}, h("span", {}, caption(a)), (mark === "wrong" || mark === "blank") && h("span", {}, `Answer ${a.question.answer}`)));
   });
   show(h("div", { class: "results" },
@@ -436,17 +565,17 @@ function resultsPage(r, back = home) {
       h("button", { onclick: back }, back === home ? "Home" : "Back"), h("b", {}, `${scoreOf(r)} out of ${r.answers.length}`), h("b", {}, timeText(r.seconds)),
       targetMet(r) && h("span", { class: "star" }, "★ Target met"),
       h("span", { class: "end" }, h("button", { onclick: () => shareTest(r) }, "Share"),
-        r.checked ? h("span", {}, "✓ Checked") : h("button", { disabled: waiting > 0, onclick: () => change(() => { r.checked = true; }) }, "All readings are right"),
+        r.checked ? h("span", {}, "✓ Checked") : h("button", { disabled: waiting > 0, onclick: () => parent(() => change(() => { r.checked = true; })) }, "All readings are right"),
         test && h("button", { class: "main", onclick: () => { choose(childOf(r)); faceDown(test, r.order); } }, "Practise again"))),
     h("p", { class: "feedback", role: "status" }, feedback(r, resultsFor(childOf(r)))),
-    h("p", { class: "muted" }, `${titleOf(r)}. `, waiting ? "Tap the orange answers to say what was written." : "Parent: compare each reading with the handwriting. Tap any that are wrong."),
-    children.length > 0 && h("p", {}, h("label", {}, "Whose attempt is this? ", h("select", { onchange: (e) => change(() => { r.childId = e.target.value || null; }) },
+    h("p", { class: "muted" }, `${titleOf(r)}. `, waiting ? "Parent: tap the orange answers to say what was written." : "Parent: compare each reading with the handwriting. Tap any that are wrong."),
+    children.length > 0 && h("p", {}, h("label", {}, "Whose attempt is this? ", h("select", { onchange: (e) => parent(() => change(() => { r.childId = e.target.value || null; }), () => { e.target.value = childOf(r)?.id ?? ""; }) },
       h("option", { value: "", selected: !childOf(r) }, "Not chosen"), ...children.map((c) => h("option", { value: c.id, selected: childOf(r) === c }, c.name))))),
     h("div", { class: "cards" }, ...cards)));
 }
 
 function correct(r, a, change) {
-  const input = h("input", { inputmode: "numeric", autocomplete: "off", "aria-label": "Number written", value: String(a.parentRead ?? a.appRead ?? "") });
+  const input = h("input", { inputmode: "numeric", autocomplete: "off", "aria-label": "Number written", value: String(a.parentRead ?? readingOf(a) ?? a.appRead ?? "") });
   const save = () => {
     if (!/^\d{1,6}$/.test(input.value.trim())) { input.focus(); return; }
     dialog.close();
@@ -455,7 +584,7 @@ function correct(r, a, change) {
   const dialog = h("dialog", { onclose: () => dialog.remove() },
     h("form", { onsubmit: (e) => { e.preventDefault(); save(); } },
       h("b", {}, "What was written?"),
-      h("div", {}, `Enter the number in the handwriting for ${a.question.text.replace(/\s*=$/, "")}, even if it is the wrong answer.`),
+      h("div", {}, `Enter the number in the handwriting for ${a.question.text.replace(/\s*=$/, "")}, even if it is the wrong answer.${a.rewrite ? " It was written twice. If the two differ, enter the first." : ""}`),
       input,
       h("div", { class: "actions" }, h("button", { type: "button", onclick: () => dialog.close() }, "Cancel"), h("button", { class: "main" }, "Save"))));
   document.body.append(dialog);
@@ -513,7 +642,7 @@ function childDialog(child) {
       h("b", {}, child ? "Change this child" : "Add a child"),
       h("div", {}, "A nickname is fine. It stays on this iPad, but it is included in the name of files you share."),
       input,
-      h("div", { class: "actions" }, child && h("button", { type: "button", onclick: () => { dialog.close(); removeChild(child); } }, "Remove"),
+      h("div", { class: "actions" }, child && h("button", { type: "button", onclick: () => { dialog.close(); askCode(() => removeChild(child)); } }, "Remove"),
         h("button", { type: "button", onclick: () => dialog.close() }, "Cancel"), h("button", { class: "main" }, "Save"))));
   document.body.append(dialog);
   dialog.showModal();
@@ -571,15 +700,11 @@ function copyNumbers(child) {
 
 function copyCheck(child, made) {
   const cards = made.map((s) => {
-    const picture = h("canvas", { width: 440, height: 168, "aria-hidden": "true" }), c = picture.getContext("2d");
-    c.scale(2, 2);
-    drawAnswer(c, s.strokes, 0, 0, 220, 84);
-    picture.style.objectFit = "contain";
     return h("button", { class: "card", "aria-pressed": String(s.use), style: { "--mark": `var(--${s.use ? "correct" : "check"})` }, onclick: async () => {
       s.use = !s.use;
       try { await store.save("samples", s); } catch (e) { error = `That change could not be saved (${e?.message ?? e}).`; }
       copyCheck(child, made);
-    } }, h("div", {}, h("b", {}, String(s.number)), h("span", { class: "symbol" }, s.use ? "✓" : "–")), picture, h("div", {}, s.use ? "Use" : "Leave out"));
+    } }, h("div", {}, h("b", {}, String(s.number)), h("span", { class: "symbol" }, s.use ? "✓" : "–")), inkPicture([s.strokes]), h("div", {}, s.use ? "Use" : "Leave out"));
   });
   const button = h("button", { class: "main", onclick: async () => {
     button.disabled = true;
@@ -597,7 +722,7 @@ function copyCheck(child, made) {
 /** Everything known to be written by a child: copied numbers, then answers from attempts a parent has checked. Newest first. */
 const known = (child) => [
   ...samples.filter((s) => s.childId === child.id && s.use).sort((a, b) => b.date.localeCompare(a.date)),
-  ...resultsFor(child).filter((r) => r.checked).flatMap((r) => r.answers).filter((a) => a.strokes.length).map((a) => ({ number: a.parentRead ?? a.appRead, strokes: a.strokes })).filter((s) => s.number != null),
+  ...resultsFor(child).filter((r) => r.checked).flatMap((r) => r.answers).filter((a) => a.strokes.length).map((a) => ({ number: a.parentRead ?? readingOf(a), strokes: a.strokes })).filter((s) => s.number != null),
 ];
 
 async function teach(child) {
@@ -641,7 +766,7 @@ function drawMarkedPage(r) {
     c.strokeRect(x, y, cw, ch);
     text(a.question.text, x + 12, y + 26, "700 18px");
     text(SYMBOLS[mark], x + cw - 12, y + 26, "700 20px", color, "right");
-    drawAnswer(c, a.strokes, x + 12, y + 34, cw - 24, 90);
+    drawTries(c, triesOf(a), x + 12, y + 34, cw - 24, 90);
     text(caption(a), x + 12, y + ch - 12, "16px");
     if (mark === "wrong" || mark === "blank") text(`Answer ${a.question.answer}`, x + cw - 12, y + ch - 12, "16px", "#111", "right");
   });

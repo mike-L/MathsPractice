@@ -63,6 +63,7 @@ export function chancesFrom(x, reader) {
 
 const MINIMUM_CONFIDENCE = 0.75; // for each digit
 const MINIMUM_LEAD = 0.4; // how far the best reading must be ahead of any different one
+const LEAST_FIT = -4; // accepts 99% of honest rewrites and about 3% of different numbers, on made-up unclear writing
 const NOT_A_DIGIT = 10;
 
 export function bounds(strokes) {
@@ -226,14 +227,31 @@ export function readAnswer(all, reader = STANDARD, seen = new Map()) {
   return { blank: false, value: best.value, sure };
 }
 
+/** How well a number fits the strokes: 0 is perfect, and lower is less likely. */
+export function fitOf(all, number, reader = STANDARD) {
+  const digits = [...String(number)].map(Number);
+  return Math.max(-Infinity, ...layouts(realStrokes(all)).filter(({ groups }) => groups.length === digits.length)
+    .map(({ groups, score }) => groups.reduce((sum, g, i) => sum + Math.log(digitChances(digitViews(g), reader)[digits[i]] + 1e-6), score)));
+}
+
+/** Whether unclear writing could be this number. Stops a scribble or a different answer being swapped for the right one later. */
+export const couldBe = (all, number, reader) => fitOf(all, number, reader) > LEAST_FIT;
+
 // ---------- Results ----------
+
+/** What the app took an answer to be, or null if it is not sure. An unclear answer can be settled by writing it again. */
+export function readingOf(a) {
+  if (a.appWasSure) return a.appRead;
+  return a.rewrite?.appWasSure && a.rewrite.alike ? a.rewrite.appRead : null;
+}
 
 /** correct, wrong, blank, or check (a parent needs to look). */
 export function markOf(a) {
   if (!a.strokes.length) return "blank";
   if (a.parentRead != null) return a.parentRead === a.question.answer ? "correct" : "wrong";
-  if (!a.appWasSure || a.appRead == null) return "check";
-  return a.appRead === a.question.answer ? "correct" : "wrong";
+  const reading = readingOf(a);
+  if (reading == null) return "check";
+  return reading === a.question.answer ? "correct" : "wrong";
 }
 
 export const scoreOf = (r) => r.answers.filter((a) => markOf(a) === "correct").length;

@@ -42,8 +42,11 @@ button.row { background: none; border-radius: 0; }
 .sheet { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 .sheet > * { position: absolute; }
 .question { display: flex; align-items: center; justify-content: flex-end; font-weight: 500; white-space: nowrap; }
+.question.again { flex-direction: column; align-items: flex-end; justify-content: center; }
+.question canvas { width: 100%; height: 50%; object-fit: contain; object-position: right; }
+.test .ask { font-size: 24px; font-weight: 700; }
 .box { border: 1.5px solid #999; border-radius: 10px; }
-.sheet canvas { inset: 0; width: 100%; height: 100%; touch-action: none; }
+.sheet > canvas { inset: 0; width: 100%; height: 100%; touch-action: none; }
 .clear { width: 44px; height: 44px; min-height: 0; padding: 0; margin: -22px 0 0 -22px; background: none; color: #777; font-size: 24px; }
 .marking { inset: 0; display: grid; place-items: center; font-size: 28px; background: #ffffffcc; }
 
@@ -60,6 +63,8 @@ button.row { background: none; border-radius: 0; }
 dialog { border: 0; border-radius: 16px; padding: 24px; max-width: 420px; }
 dialog::backdrop { background: #0006; }
 dialog input { display: block; width: 100%; font-size: 28px; padding: 8px; margin: 12px 0; -webkit-user-select: text; user-select: text; }
+dialog .code { -webkit-text-security: disc; letter-spacing: .4em; text-align: center; }
+dialog .problem { color: var(--wrong); min-height: 1.4em; }
 dialog .actions { display: flex; justify-content: flex-end; gap: 10px; }
 
 .totals { font-size: 19px; margin: 18px 0 0; }

@@ -2,7 +2,7 @@
 // Learning check: node Tools/web_tests.mjs learning <seed>
 // Handwriting check: node Tools/web_tests.mjs writing <untidiness 0 to 1> <seed>
 import { readFileSync } from "node:fs";
-import { feedback, markOf, mostMissed, practiceTotals, progressOf, readAnswer, readingStats, targetMet, timeText, titleOf } from "../docs/core.js";
+import { couldBe, feedback, markOf, mostMissed, practiceTotals, progressOf, readAnswer, readingStats, targetMet, timeText, titleOf } from "../docs/core.js";
 import { COPY_SETS, learn } from "../docs/learn.js";
 import { mixedQuestions, parseTestFile, questionsFor } from "../docs/tests.js";
 import { STYLES, seeded, writeNumber } from "./handwriting.mjs";
@@ -100,6 +100,18 @@ if (process.argv[2] === "writing") {
   check(!before && targetMet(u) && readingStats([u]).asked === 1, "target waits for the parent");
   const w = test(50, { wrong: 1 }); w.answers[0].parentRead = 42;
   check(markOf(w.answers[0]) === "correct" && readingStats([w]).misread === 1, "corrected misread is counted");
+  const again = (rewrite) => { const r = test(50, { unsure: 1 }); r.answers[14].rewrite = { strokes: ink, appRead: 42, appWasSure: true, alike: true, ...rewrite }; return r; };
+  check(targetMet(again()) && markOf(again({ appRead: 41 }).answers[14]) === "wrong", "a clear rewrite is marked");
+  check([{ appWasSure: false }, { alike: false }].every((x) => markOf(again(x).answers[14]) === "check"), "an unclear or different rewrite waits for the parent");
+  const pen = seeded(5), tally = { honest: 0, swapped: 0, scribble: 0, tried: 0 };
+  while (tally.tried < 150) {
+    const n = 10 + Math.floor(pen() * 90), other = 10 + ((n + 1 + Math.floor(pen() * 88)) % 90), s = writeNumber(n, pen, { mess: 0.8, gap: [-10, 18] });
+    if (readAnswer(s).sure || other === n) continue;
+    tally.tried++;
+    tally.honest += couldBe(s, n); tally.swapped += couldBe(s, other);
+    tally.scribble += couldBe([Array.from({ length: 40 }, () => [pen() * 70, pen() * 60])], n);
+  }
+  check(tally.honest >= 143 && tally.swapped <= 12 && tally.scribble <= 5, `of 150 unclear answers, rewriting is accepted for ${tally.honest} honest, ${tally.swapped} swapped and ${tally.scribble} scribbled`);
   check([60, 60.01, 125.3, 1.1].map(timeText).join() === "1:00.0,1:00.1,2:05.3,0:01.1", "times shown correctly");
   const day = (n) => `2026-01-0${n}T09:00:00Z`, a = test(90, { wrong: 3, date: day(1) }), b = test(80, { wrong: 1, date: day(2) }), c = test(75, { date: day(3) }), d = test(58, { date: day(4) }), e = test(70, { date: day(5) }), o = test(20, { order: "inOrder", date: day(6) });
   const p = progressOf([c, a, o, e, b, d]);
